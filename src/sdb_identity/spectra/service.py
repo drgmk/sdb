@@ -77,6 +77,14 @@ class SpectralImport:
     segment_keys: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _PreviewSpectrum:
+    segment_id: str
+    wavelength: np.ndarray
+    fnujy: np.ndarray
+    e_fnujy: np.ndarray
+
+
 class SpectralService:
     """Manage canonical spectral files and their low-friction current state."""
 
@@ -386,6 +394,83 @@ class SpectralService:
             ))
             return len(product_ids)
 
+    def preview_traces(
+        self,
+        target_reference: str | int,
+        *,
+        max_points_per_segment: int = 240,
+    ) -> dict[str, object]:
+        """Return small browser-ready traces for products relevant to a target."""
+        if max_points_per_segment < 2:
+            raise ValueError("spectral preview needs at least two points per segment")
+        traces: list[dict[str, object]] = []
+        errors: list[str] = []
+        for product in self.status(target_reference):
+            asset = product["asset"]
+            if asset is None:
+                errors.append(f"{product['source_id']}: spectral asset is missing")
+                continue
+            source = (self.asset_root / str(asset["asset_key"])).resolve()
+            try:
+                source.relative_to(self.asset_root)
+            except ValueError:
+                errors.append(f"{product['source_id']}: asset path leaves the asset root")
+                continue
+            if not source.is_file():
+                errors.append(f"{product['source_id']}: spectral asset is unavailable")
+                continue
+            try:
+                observed = _read_preview_spectra(source, str(asset["format"]))
+            except Exception as error:
+                errors.append(f"{product['source_id']}: {error}")
+                continue
+            observed_by_segment = {
+                str(getattr(value, "segment_id", "spectrum")): value
+                for value in observed
+            }
+            for segment in product["segments"]:
+                key = str(segment["key"])
+                spectrum = observed_by_segment.get(key)
+                if spectrum is None:
+                    errors.append(
+                        f"{product['source_id']} {key}: segment is absent from asset"
+                    )
+                    continue
+                wavelength = np.asarray(spectrum.wavelength, dtype=float)
+                flux = np.asarray(spectrum.fnujy, dtype=float)
+                uncertainty = np.asarray(spectrum.e_fnujy, dtype=float)
+                usable = (
+                    np.isfinite(wavelength)
+                    & np.isfinite(flux)
+                    & np.isfinite(uncertainty)
+                    & (wavelength > 0)
+                    & (flux > 0)
+                )
+                wavelength = wavelength[usable]
+                flux = flux[usable]
+                uncertainty = uncertainty[usable]
+                if not wavelength.size:
+                    errors.append(
+                        f"{product['source_id']} {key}: no positive finite samples"
+                    )
+                    continue
+                indices = _preview_indices(
+                    wavelength.size, max_points_per_segment,
+                )
+                traces.append({
+                    "product_id": product["product_id"],
+                    "provider": product["provider"],
+                    "source_id": product["source_id"],
+                    "segment": key,
+                    "contributors": list(segment["contributors"]),
+                    "included": bool(segment["included"]),
+                    "wavelength_micron": wavelength[indices].tolist(),
+                    "flux_jy": flux[indices].tolist(),
+                    "error_jy": uncertainty[indices].tolist(),
+                    "original_point_count": int(wavelength.size),
+                })
+        return {"traces": traces, "errors": errors}
+
     def assign_product(
         self,
         product_id: int,
@@ -632,54 +717,45 @@ def inspect_spectral_asset(path: str | Path, format: str) -> SpectralInspection:
 
 
 def _inspect_cassis_asset(path: Path) -> SpectralInspection:
-    with fits.open(path, memmap=False) as hdus:
-        data = hdus[0].data
-        header = hdus[0].header
-        if data is None:
-            raise ValueError("CASSIS FITS file has no primary data")
-        table = Table(data)
-        definitions = header.get("COL*DEF", [])
-        for index, name in enumerate(table.colnames):
-            if index < len(definitions):
-                table[name].name = definitions[index]
-        names = set(table.colnames)
-        if {"wavelength", "module", "flux", "error (RMS+SYS)"} <= names:
-            labels = np.array(["SL1", "SL2", "LL1", "LL2"])
-            result = []
-            for module in np.unique(table["module"]).astype(int):
-                if module < 0 or module >= len(labels):
-                    raise ValueError(f"unknown CASSIS low-resolution module {module}")
-                use = (
-                    (np.asarray(table["module"]) == module)
-                    & np.isfinite(table["wavelength"])
-                    & np.isfinite(table["flux"])
-                    & np.isfinite(table["error (RMS+SYS)"])
-                )
-                if np.any(use):
-                    result.append(_summary(
-                        str(labels[module]),
-                        np.asarray(table["wavelength"])[use],
-                        100.0,
-                    ))
-        elif {"wavelength", "flux", "flux_error"} <= names:
-            result = []
-            wave = np.asarray(table["wavelength"])
-            for label, use in (
-                ("SH", wave < 19.475), ("LH", wave > 19.475),
-            ):
-                use &= (
-                    np.isfinite(wave)
-                    & np.isfinite(table["flux"])
-                    & np.isfinite(table["flux_error"])
-                    & (np.asarray(table["flux"]) > 0)
-                    & (np.asarray(table["flux_error"]) > 0)
-                )
-                if np.any(use):
-                    result.append(_summary(label, wave[use], 600.0))
-        else:
-            raise ValueError(
-                "FITS file does not have recognized CASSIS low- or high-resolution columns"
+    table, header = _cassis_table(path)
+    names = set(table.colnames)
+    if {"wavelength", "module", "flux", "error (RMS+SYS)"} <= names:
+        labels = np.array(["SL1", "SL2", "LL1", "LL2"])
+        result = []
+        for module in np.unique(table["module"]).astype(int):
+            if module < 0 or module >= len(labels):
+                raise ValueError(f"unknown CASSIS low-resolution module {module}")
+            use = (
+                (np.asarray(table["module"]) == module)
+                & np.isfinite(table["wavelength"])
+                & np.isfinite(table["flux"])
+                & np.isfinite(table["error (RMS+SYS)"])
             )
+            if np.any(use):
+                result.append(_summary(
+                    str(labels[module]),
+                    np.asarray(table["wavelength"])[use],
+                    100.0,
+                ))
+    elif {"wavelength", "flux", "flux_error"} <= names:
+        result = []
+        wave = np.asarray(table["wavelength"])
+        for label, use in (
+            ("SH", wave < 19.475), ("LH", wave > 19.475),
+        ):
+            use &= (
+                np.isfinite(wave)
+                & np.isfinite(table["flux"])
+                & np.isfinite(table["flux_error"])
+                & (np.asarray(table["flux"]) > 0)
+                & (np.asarray(table["flux_error"]) > 0)
+            )
+            if np.any(use):
+                result.append(_summary(label, wave[use], 600.0))
+    else:
+        raise ValueError(
+            "FITS file does not have recognized CASSIS low- or high-resolution columns"
+        )
     if not result:
         raise ValueError("CASSIS product contains no usable spectral segments")
     aor = str(header.get("AORKEY") or "").strip() or None
@@ -736,6 +812,119 @@ def _summary(key, wavelengths, resolving_power):
         point_count=int(values.size),
         resolving_power=resolving_power,
     )
+
+
+def _read_preview_spectra(path: Path, format: str):
+    if format in {"cassis-irs", "cassis_irs", "irsstare"}:
+        table, header = _cassis_table(path)
+        names = set(table.colnames)
+        result = []
+        if {"wavelength", "module", "flux", "error (RMS+SYS)"} <= names:
+            from astropy import units as u
+
+            labels = np.array(["SL1", "SL2", "LL1", "LL2"])
+            scale = u.Unit(str(header.get("BUNIT") or "Jy")).to("Jy")
+            for module in np.unique(table["module"]).astype(int):
+                if module < 0 or module >= len(labels):
+                    continue
+                use = (
+                    (np.asarray(table["module"]) == module)
+                    & np.isfinite(table["wavelength"])
+                    & np.isfinite(table["flux"])
+                    & np.isfinite(table["error (RMS+SYS)"])
+                )
+                if np.any(use):
+                    result.append(_preview_spectrum(
+                        str(labels[module]),
+                        np.asarray(table["wavelength"])[use],
+                        np.asarray(table["flux"])[use] * scale,
+                        np.asarray(table["error (RMS+SYS)"])[use] * scale,
+                    ))
+        elif {"wavelength", "flux", "flux_error"} <= names:
+            wave = np.asarray(table["wavelength"])
+            flux = np.asarray(table["flux"])
+            error = np.asarray(table["flux_error"])
+            finite = (
+                np.isfinite(wave) & np.isfinite(flux) & np.isfinite(error)
+                & (flux > 0) & (error > 0)
+            )
+            for label, module_use in (
+                ("SH", wave < 19.475), ("LH", wave > 19.475),
+            ):
+                use = finite & module_use
+                if np.any(use):
+                    result.append(_preview_spectrum(
+                        label, wave[use], flux[use], error[use],
+                    ))
+        if not result:
+            raise ValueError("CASSIS asset has no previewable segments")
+        return tuple(result)
+    if format == "csv":
+        values = np.genfromtxt(path, delimiter=",", comments="#")
+        if values.ndim != 2 or values.shape[1] < 3:
+            raise ValueError("spectral CSV needs three columns")
+        return (_preview_spectrum(
+            "spectrum", values[:, 0], values[:, 1], values[:, 2],
+        ),)
+
+    import contextlib
+    import io
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        from sdf.spectrum import ObsSpectrum
+
+    values = ObsSpectrum.read_file_of_type(
+        os.fspath(path), format, module_split=True,
+    )
+    if not values:
+        raise ValueError(f"SDF did not read any {format} segments")
+    return values
+
+
+def _cassis_table(path: Path) -> tuple[Table, fits.Header]:
+    with fits.open(path, memmap=False) as hdus:
+        data = hdus[0].data
+        header = hdus[0].header.copy()
+        if data is None:
+            raise ValueError("CASSIS FITS file has no primary data")
+        table = Table(data)
+    definitions = header.get("COL*DEF", [])
+    for index, name in enumerate(table.colnames):
+        if index < len(definitions):
+            table[name].name = definitions[index]
+    return table, header
+
+
+def _preview_spectrum(
+    segment_id: str,
+    wavelength,
+    flux,
+    uncertainty,
+) -> _PreviewSpectrum:
+    wavelength = np.asarray(wavelength, dtype=float)
+    flux = np.asarray(flux, dtype=float)
+    uncertainty = np.asarray(uncertainty, dtype=float)
+    finite = (
+        np.isfinite(wavelength)
+        & np.isfinite(flux)
+        & np.isfinite(uncertainty)
+    )
+    wavelength = wavelength[finite]
+    flux = flux[finite]
+    uncertainty = uncertainty[finite]
+    _, indices = np.unique(wavelength, return_index=True)
+    return _PreviewSpectrum(
+        segment_id=segment_id,
+        wavelength=wavelength[indices],
+        fnujy=flux[indices],
+        e_fnujy=uncertainty[indices],
+    )
+
+
+def _preview_indices(point_count: int, maximum: int) -> np.ndarray:
+    if point_count <= maximum:
+        return np.arange(point_count)
+    return np.unique(np.linspace(0, point_count - 1, maximum).astype(int))
 
 
 def _validate_segments(segments):

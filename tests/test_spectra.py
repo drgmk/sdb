@@ -141,6 +141,45 @@ def test_local_spectrum_import_is_canonical_and_audited(
     assert status[0]["segments"][0]["eligibility_inherited"] is True
 
 
+def test_spectral_preview_returns_compact_browser_trace(
+    session_factory, tmp_path,
+):
+    target = _target(session_factory)
+    spectrum = tmp_path / "preview.csv"
+    spectrum.write_text(
+        "\n".join(f"{value},{value / 10},0.1" for value in range(1, 501))
+        + "\n",
+        encoding="utf-8",
+    )
+    service = SpectralService(session_factory, tmp_path / "assets")
+    service.import_file(
+        spectrum,
+        provider="local",
+        release="test",
+        product_key="preview",
+        source_id="preview spectrum",
+        format="csv",
+        observation_target=target.sdbid,
+        contributors=[target.sdbid],
+        actor="test",
+        instrument="test spectrograph",
+    )
+
+    preview = service.preview_traces(
+        target.sdbid, max_points_per_segment=40,
+    )
+
+    assert preview["errors"] == []
+    trace = preview["traces"][0]
+    assert trace["segment"] == "spectrum"
+    assert trace["contributors"] == [target.sdbid]
+    assert trace["included"] is True
+    assert trace["original_point_count"] == 500
+    assert len(trace["wavelength_micron"]) == 40
+    assert trace["wavelength_micron"][0] == 1
+    assert trace["wavelength_micron"][-1] == 500
+
+
 def test_spectrum_export_writes_portable_sdf_manifest(
     session_factory, tmp_path,
 ):

@@ -52,14 +52,23 @@ def _uncertainty_ellipse_xy(
     )
 
 
-def write_review_sky_html(view: ReviewSkyView, output: str | Path) -> Path:
+def write_review_sky_html(
+    view: ReviewSkyView,
+    output: str | Path,
+    *,
+    spectral_preview: dict[str, object] | None = None,
+) -> Path:
     path = Path(output)
-    path.write_text(render_review_sky_html(view), encoding="utf-8")
+    path.write_text(
+        render_review_sky_html(view, spectral_preview=spectral_preview),
+        encoding="utf-8",
+    )
     return path
 
 
 def render_review_sky_html(
     view: ReviewSkyView, *, embedded: bool = False,
+    spectral_preview: dict[str, object] | None = None,
 ) -> str:
     import plotly.graph_objects as go
     import plotly.io as pio
@@ -471,13 +480,15 @@ def render_review_sky_html(
         (view.system_context or {}).get("measurement_assignment_matrix") or {},
         (view.system_context or {}).get("measurement_assignment_proposals") or [],
         (view.system_context or {}).get("ambiguous_photometry") or [],
+        (spectral_preview or {}).get("traces") or [],
     )
+    sed["errors"].extend((spectral_preview or {}).get("errors") or [])
     sed_html = _render_review_sed_html(sed)
     sed_error_count = len(sed["errors"])
     sed_note = (
         ""
         if not sed_error_count
-        else f'<div class="muted sed-note">{sed_error_count} band(s) could not be converted by SDF.</div>'
+        else f'<div class="muted sed-note">{sed_error_count} SED input(s) could not be rendered.</div>'
     )
     escaped_title = html.escape(title)
     body_class = "embedded" if embedded else "standalone"
@@ -1140,20 +1151,25 @@ def _render_review_sed_html(sed: dict[str, object]) -> str:
     import plotly.io as pio
 
     points = sed.get("points") or []
-    if not points:
-        return '<div class="muted">No convertible photometry to plot.</div>'
+    spectral_traces = sed.get("traces") or []
+    if not points and not spectral_traces:
+        return '<div class="muted">No convertible photometry or spectra to plot.</div>'
 
     component_colors = (
         "#2563eb", "#dc2626", "#16a34a", "#7c3aed", "#ea580c",
         "#0891b2", "#db2777", "#65a30d", "#4f46e5", "#ca8a04",
     )
-    components = sorted({str(point["component"]) for point in points})
+    components = sorted(
+        {str(point["component"]) for point in points}
+        | {str(trace["component"]) for trace in spectral_traces}
+    )
     colors = {
         component: component_colors[index % len(component_colors)]
         for index, component in enumerate(components)
     }
     symbols = sed.get("symbols") or {}
     figure = go.Figure()
+    legend_components = set()
     for component in components:
         legend_shown = False
         for accepted in (True, False):
@@ -1201,6 +1217,33 @@ def _render_review_sed_html(sed: dict[str, object]) -> str:
                 ),
             ))
             legend_shown = True
+            legend_components.add(component)
+
+    for trace in spectral_traces:
+        component = str(trace["component"])
+        included = bool(trace["included"])
+        figure.add_trace(go.Scatter(
+            x=trace["wavelength_micron"],
+            y=trace["flux_jy"],
+            mode="lines",
+            name=component,
+            legendgroup=component,
+            showlegend=component not in legend_components,
+            line={
+                "color": colors[component] if included else "#94a3b8",
+                "width": 1.5,
+            },
+            opacity=0.92 if included else 0.42,
+            customdata=[
+                [trace["provider"], trace["source_id"], trace["segment"]]
+                for _ in trace["wavelength_micron"]
+            ],
+            hovertemplate=(
+                "%{customdata[0]} %{customdata[1]} · "
+                "%{customdata[2]} · " + component + "<extra></extra>"
+            ),
+        ))
+        legend_components.add(component)
 
     figure.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",

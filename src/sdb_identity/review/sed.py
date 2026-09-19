@@ -23,6 +23,7 @@ def build_review_sed(
     matrix: dict[str, object],
     proposals: Iterable[dict[str, object]],
     ambiguous_photometry: Iterable[dict[str, object]] = (),
+    spectral_traces: Iterable[dict[str, object]] = (),
 ) -> dict[str, object]:
     """Convert matrix photometry to SDF-backed SED points.
 
@@ -163,14 +164,30 @@ def build_review_sed(
             "measurement_unit": str(measurement["unit"]),
         })
 
-    components = sorted({str(point["component"]) for point in points})
+    traces = []
+    for trace in spectral_traces:
+        contributors = [str(value) for value in trace.get("contributors") or []]
+        component = "+".join(sorted({
+            component_by_sdbid.get(value, value) for value in contributors
+        })) or "unassigned"
+        traces.append({**trace, "component": component})
+
+    components = sorted(
+        {str(point["component"]) for point in points}
+        | {str(trace["component"]) for trace in traces}
+    )
     symbols = {
         component: _COMPONENT_SYMBOLS[index % len(_COMPONENT_SYMBOLS)]
         for index, component in enumerate(components)
     }
     if "ambiguous" in symbols:
         symbols["ambiguous"] = "x"
-    return {"points": points, "symbols": symbols, "errors": errors}
+    return {
+        "points": points,
+        "traces": traces,
+        "symbols": symbols,
+        "errors": errors,
+    }
 
 
 def _selected_measurement_id(band: dict[str, object]) -> int:

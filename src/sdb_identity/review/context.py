@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,4 +24,5 @@ class ReviewWebContext:
     catalog_coverage_providers: tuple[str, ...] | None = None
     catalog_update_factory: Callable[[], object] | None = None
     reference_store: object | None = None
+    asset_root: Path | None = None
     dashboard_cache: ReviewDashboardCache | None = None

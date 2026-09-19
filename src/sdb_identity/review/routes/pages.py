@@ -106,7 +106,16 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
             )
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        return render_review_sky_html(view, embedded=True)
+        spectral_preview = (
+            {"traces": [], "errors": []}
+            if context.asset_root is None
+            else SpectralService(
+                context.session_factory, context.asset_root,
+            ).preview_traces(sdbid)
+        )
+        return render_review_sky_html(
+            view, embedded=True, spectral_preview=spectral_preview,
+        )
 
     @app.get("/api/readiness")
     def readiness_api():

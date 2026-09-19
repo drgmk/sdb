@@ -59,7 +59,11 @@ def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
         actor="test",
         instrument="test spectrograph",
     )
-    client = TestClient(create_review_app(session_factory, all_targets=True))
+    client = TestClient(create_review_app(
+        session_factory,
+        all_targets=True,
+        asset_root=tmp_path / "assets",
+    ))
 
     page = client.get(f"/target/{target.sdbid}")
     assert page.status_code == 200
@@ -100,6 +104,10 @@ def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
     segment = refreshed["products"][0]["segments"][0]
     assert segment["included"] is False
     assert segment["eligibility_inherited"] is False
+
+    sky = client.get(f"/target/{target.sdbid}/sky")
+    assert sky.status_code == 200
+    assert "spectrum one" in sky.text
 
 
 def test_review_ui_flags_included_spectrum_without_asset(

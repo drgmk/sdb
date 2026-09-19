@@ -92,6 +92,7 @@ def run_review_command(context: CliContext) -> int:
 def _run_review_view(context: CliContext) -> int:
     from ..review.sky_render import write_review_sky_html
     from ..review.sky_view import build_review_sky_view
+    from ..spectra import SpectralService
 
     args = context.args
     try:
@@ -100,7 +101,16 @@ def _run_review_view(context: CliContext) -> int:
             args.target,
             radius_arcsec=args.radius,
         )
-        output = write_review_sky_html(view, args.output)
+        asset_root = context.config.asset_root()
+        spectral_preview = (
+            None if asset_root is None
+            else SpectralService(
+                context.require_sessions(), asset_root,
+            ).preview_traces(args.target)
+        )
+        output = write_review_sky_html(
+            view, args.output, spectral_preview=spectral_preview,
+        )
         if args.open:
             import webbrowser
 
@@ -177,6 +187,7 @@ def _run_review_server(context: CliContext) -> int:
             catalog_coverage_providers=catalog_coverage_providers,
             catalog_update_factory=catalog_update_factory,
             reference_store=ReferenceStore(context.reference_database_path),
+            asset_root=context.config.asset_root(),
         )
     except (RuntimeError, ValueError) as error:
         print(str(error), file=sys.stderr)

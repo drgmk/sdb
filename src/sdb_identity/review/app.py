@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 import webbrowser
+from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ def create_review_app(
     catalog_coverage_providers: tuple[str, ...] | None = None,
     catalog_update_factory: Callable[[], object] | None = None,
     reference_store: object | None = None,
+    asset_root: str | Path | None = None,
 ):
     try:
         from fastapi import FastAPI
@@ -49,6 +51,10 @@ def create_review_app(
         catalog_coverage_providers=catalog_coverage_providers,
         catalog_update_factory=catalog_update_factory,
         reference_store=reference_store,
+        asset_root=(
+            None if asset_root is None
+            else Path(asset_root).expanduser().resolve()
+        ),
         dashboard_cache=ReviewDashboardCache(
             session_factory,
             sample=sample,
@@ -76,6 +82,7 @@ def serve_review_ui(
     catalog_coverage_providers: tuple[str, ...] | None = None,
     catalog_update_factory: Callable[[], object] | None = None,
     reference_store: object | None = None,
+    asset_root: str | Path | None = None,
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("the review UI currently binds to localhost only")
@@ -97,6 +104,7 @@ def serve_review_ui(
         catalog_coverage_providers=catalog_coverage_providers,
         catalog_update_factory=catalog_update_factory,
         reference_store=reference_store,
+        asset_root=asset_root,
     )
     url = f"http://{host}:{port}/"
     if open_browser:
