@@ -8,6 +8,7 @@ from ..commands import (
     review_eligibility_command,
     review_lifecycle_command,
     review_provider_result_command,
+    review_spectral_command,
 )
 from ..context import ReviewWebContext
 
@@ -157,6 +158,39 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
                 targets=(str(payload["target"]),),
                 detections=(int(payload["detection_id"]),),
             )
+            return value
+        except (KeyError, ValueError, RuntimeError) as error:
+            raise command_error(error) from error
+
+    @app.post("/api/spectra/preview")
+    async def spectra_preview(payload: dict[str, object]):
+        try:
+            return review_spectral_command(
+                context.session_factory, payload, apply=False,
+            )
+        except (KeyError, ValueError, RuntimeError) as error:
+            raise command_error(error) from error
+
+    @app.post("/api/spectra/apply")
+    async def spectra_apply(payload: dict[str, object]):
+        try:
+            value = review_spectral_command(
+                context.session_factory, payload, apply=True,
+            )
+            before = value.get("before") or {}
+            after = value.get("after") or {}
+            refresh_cache(targets={
+                *before.get("contributors", []),
+                *after.get("contributors", []),
+                *(
+                    [before["observation_target"]]
+                    if before.get("observation_target") else []
+                ),
+                *(
+                    [after["observation_target"]]
+                    if after.get("observation_target") else []
+                ),
+            })
             return value
         except (KeyError, ValueError, RuntimeError) as error:
             raise command_error(error) from error

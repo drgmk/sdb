@@ -384,6 +384,8 @@ def render_target_page(
     catalog_coverage = list(workspace.catalog_coverage)
     catalog_update_available = workspace.catalog_update_available
     nearby_import_available = workspace.nearby_import_available
+    spectral_product_count = workspace.spectral_product_count
+    spectral_review = workspace.spectral_review
     target_position = workspace.target_position
     target = next(
         (row for row in graph["targets"] if row["sdbid"] == sdbid),
@@ -663,8 +665,12 @@ def render_target_page(
 </section>""")
     readiness_text = (
         "No system-level blocker for this target."
-        if not readiness["rows"]
-        else _e(readiness["rows"][0]["recommended_action"])
+        if not readiness["rows"] and not spectral_review
+        else _e(
+            readiness["rows"][0]["recommended_action"]
+            if readiness["rows"]
+            else spectral_review[0]["recommended_action"]
+        )
     )
     if workspace.possible_duplicates:
         candidates = ", ".join(
@@ -710,6 +716,8 @@ def render_target_page(
         readiness_text=readiness_text,
         navigation=navigation_html,
         external_resources=external_resource_html,
+        spectra_label=_e(f"Spectra {spectral_product_count}"),
+        spectra_class="needs-attention" if spectral_review else "",
         nearby_import_disabled="" if nearby_import_available else " disabled",
         nearby_import_title=_e(
             "Search SIMBAD around this target and import selected objects"
@@ -741,6 +749,14 @@ def render_target_page(
         ),
         sdbid_json=json.dumps(sdbid),
         target_names_json=json.dumps(simbad_main_ids, sort_keys=True),
+        fit_targets_json=json.dumps([
+            {
+                "sdbid": row["sdbid"],
+                "label": target_label(row),
+                "role": row["role"],
+            }
+            for row in targets
+        ], sort_keys=True),
         raw_row_detections_json=json.dumps(
             raw_row_detections, sort_keys=True
         ),

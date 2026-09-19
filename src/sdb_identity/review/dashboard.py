@@ -11,6 +11,7 @@ from ..catalogs.results import effective_catalog_results
 from ..photometry.readiness import assignment_readiness_report
 from ..fitting_groups import fitting_group_report
 from ..identity_duplicates import target_duplicate_reviews
+from ..spectra.readiness import spectral_readiness_by_target
 from ..models.identity import ExternalIdentifier
 from ..vocabulary import (
     INACTIVE_TARGET_STATES,
@@ -59,6 +60,9 @@ def review_dashboard_report(
         set(selected_targets),
         catalog_providers=catalog_providers,
     )
+    spectral_review_by_target = spectral_readiness_by_target(
+        session_factory, set(selected_targets),
+    )
     with session_factory() as session:
         duplicate_review_by_target = target_duplicate_reviews(
             session, selected_targets,
@@ -84,8 +88,10 @@ def review_dashboard_report(
         scope = scope_by_target.get(target_id)
         catalog_review = catalog_review_by_target.get(target_id, [])
         duplicate_review = duplicate_review_by_target.get(target_id, [])
+        spectral_review = spectral_review_by_target.get(target_id, [])
         classification, priority, action = _target_classification(
             target, detections, scope, catalog_review, duplicate_review,
+            spectral_review,
         )
         providers = _provider_summary(measurements, catalog_review)
         rows.append({
@@ -120,6 +126,7 @@ def review_dashboard_report(
             "detections": detections,
             "catalog_review": catalog_review,
             "possible_duplicates": duplicate_review,
+            "spectral_review": spectral_review,
             "importable_relative_count": (
                 0 if scope is None else scope["importable_relative_count"]
             ),
@@ -178,6 +185,9 @@ def review_dashboard_summary(
         ),
         "possible_duplicate_target_count": sum(
             bool(row["possible_duplicates"]) for row in values
+        ),
+        "spectral_review_target_count": sum(
+            bool(row["spectral_review"]) for row in values
         ),
         "detection_count": sum(row["detection_count"] for row in values),
         "unassigned_detection_count": sum(
@@ -319,6 +329,7 @@ def _target_classification(
     scope: dict[str, object] | None,
     catalog_review: list[dict[str, object]],
     duplicate_review: list[dict[str, object]],
+    spectral_review: list[dict[str, object]],
 ) -> tuple[str, str, str]:
     if duplicate_review:
         candidates = ", ".join(
@@ -334,6 +345,11 @@ def _target_classification(
             str(scope["classification"]),
             str(scope["priority"]),
             str(scope["recommended_action"]),
+        )
+    if spectral_review:
+        return (
+            "spectral_product_review", "high",
+            str(spectral_review[0]["recommended_action"]),
         )
     incomplete = [
         row for row in catalog_review

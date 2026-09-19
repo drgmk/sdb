@@ -38,15 +38,15 @@ def register_spectra_parser(
         "--contributors", nargs="+", required=True,
         help="physical target(s) whose models contribute to the spectrum",
     )
-    import_.add_argument("--provider", default="local")
-    import_.add_argument("--release", default="local")
-    import_.add_argument("--product-key", required=True)
-    import_.add_argument("--source-id", required=True)
+    import_.add_argument("--provider")
+    import_.add_argument("--release")
+    import_.add_argument("--product-key")
+    import_.add_argument("--source-id")
     import_.add_argument(
         "--format", required=True,
         help="SDF reader key, such as cassis-irs or csv",
     )
-    import_.add_argument("--instrument", required=True)
+    import_.add_argument("--instrument")
     import_.add_argument("--mode")
     import_.add_argument("--observation-id")
     import_.add_argument("--target-name")
@@ -94,7 +94,7 @@ def register_spectra_parser(
 
 
 def run_spectra_command(context: CliContext) -> int:
-    from ..spectra import SpectralService
+    from ..spectra import SpectralService, inspect_spectral_asset
 
     args = context.args
     root = context.config.asset_root()
@@ -109,26 +109,51 @@ def run_spectra_command(context: CliContext) -> int:
     )
     try:
         if args.spectra_command == "import":
+            inspection = inspect_spectral_asset(args.file, args.format)
+
+            def inferred(explicit, automatic, label):
+                value = explicit or automatic
+                if value is None:
+                    raise ValueError(
+                        f"--{label} is required for {args.format} spectra"
+                    )
+                return value
+
             result = service.import_file(
                 args.file,
-                provider=args.provider,
-                release=args.release,
-                product_key=args.product_key,
-                source_id=args.source_id,
+                provider=inferred(
+                    args.provider, inspection.provider or "local", "provider"
+                ),
+                release=inferred(
+                    args.release, inspection.release or "local", "release"
+                ),
+                product_key=inferred(
+                    args.product_key, inspection.product_key, "product-key"
+                ),
+                source_id=inferred(
+                    args.source_id, inspection.source_id, "source-id"
+                ),
                 format=args.format,
                 observation_target=args.target,
                 contributors=args.contributors,
                 actor=args.actor,
                 reason=args.reason,
-                instrument=args.instrument,
-                mode=args.mode,
-                observation_id=args.observation_id,
-                target_name=args.target_name,
-                ra_deg=args.ra_deg,
-                dec_deg=args.dec_deg,
-                bibcode=args.bibcode,
+                instrument=inferred(
+                    args.instrument, inspection.instrument, "instrument"
+                ),
+                mode=args.mode or inspection.mode,
+                observation_id=args.observation_id or inspection.observation_id,
+                target_name=args.target_name or inspection.target_name,
+                ra_deg=args.ra_deg if args.ra_deg is not None else inspection.ra_deg,
+                dec_deg=(
+                    args.dec_deg if args.dec_deg is not None else inspection.dec_deg
+                ),
+                observed_at=inspection.observed_at,
+                bibcode=args.bibcode or inspection.bibcode,
                 source_url=args.source_url,
                 access_url=args.access_url,
+                metadata=inspection.metadata,
+                segments=inspection.segments,
             )
             print(context.json(asdict(result), sort_keys=True))
         elif args.spectra_command == "status":

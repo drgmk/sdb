@@ -735,3 +735,140 @@ document.getElementById('apply-catalog-coverage').addEventListener('click',async
     button.textContent='Complete catalog gaps';
   }
 });
+
+const spectraDialog=document.getElementById('spectra-dialog');
+let spectraLoaded=false;
+let spectralPreview=null;
+let spectralPayload=null;
+function spectralRange(segment){
+  const lo=segment.wavelength_min_um;
+  const hi=segment.wavelength_max_um;
+  if(lo==null||hi==null)return '';
+  return `${Number(lo).toFixed(2)}–${Number(hi).toFixed(2)} μm`;
+}
+function renderSpectralProducts(value){
+  const list=document.getElementById('spectra-products-list');
+  const status=document.getElementById('spectra-status');
+  if(!value.products.length){
+    status.textContent='No spectral products are associated with this target.';
+    list.innerHTML='';
+    return;
+  }
+  status.textContent=`${value.products.length} spectral product(s).`;
+  list.innerHTML=value.products.map(product=>{
+    const targetOptions=window.SDB_FIT_TARGETS.map(target=>
+      `<option value="${escapeHtml(target.sdbid)}" ${target.sdbid===product.observation_target?'selected':''}>${escapeHtml(target.label)}</option>`
+    ).join('');
+    const contributorChoices=window.SDB_FIT_TARGETS.filter(target=>target.role!=='composite').map(target=>
+      `<label><input type="checkbox" class="spectral-product-contributor" value="${escapeHtml(target.sdbid)}" ${product.contributors.includes(target.sdbid)?'checked':''}> ${escapeHtml(target.label)}</label>`
+    ).join('');
+    const segments=product.segments.map(segment=>{
+      const inherited=[];
+      if(segment.contributors_inherited)inherited.push('contributors inherited');
+      if(segment.eligibility_inherited)inherited.push('fit state inherited');
+      const segmentChoices=window.SDB_FIT_TARGETS.filter(target=>target.role!=='composite').map(target=>
+        `<label><input type="checkbox" class="spectral-segment-contributor" value="${escapeHtml(target.sdbid)}" ${segment.contributors.includes(target.sdbid)?'checked':''}> ${escapeHtml(target.label)}</label>`
+      ).join('');
+      return `<tr data-segment="${escapeHtml(segment.key)}"><td><code>${escapeHtml(segment.key)}</code></td><td>${escapeHtml(spectralRange(segment))}</td><td>${escapeHtml(segment.contributors.join(', ')||'unassigned')}</td><td class="${segment.included?'included':'excluded'}">${segment.included?'included':'excluded'}</td><td class="muted">${escapeHtml(inherited.join(' · ')||'overridden')}</td><td><button type="button" class="preview-spectral-segment-inclusion" data-included="${segment.included?'false':'true'}">${segment.included?'Exclude':'Include'}</button><details class="spectral-exception"><summary>Override</summary><div class="spectral-contributors">${segmentChoices}</div><button type="button" class="preview-spectral-segment-assignment">Preview contributors</button><button type="button" class="preview-spectral-segment-inherit">Restore defaults</button></details></td></tr>`;
+    }).join('');
+    const asset=product.asset
+      ? `${escapeHtml(product.asset.format)} · ${product.asset.byte_size.toLocaleString()} bytes · <code>${escapeHtml(product.asset.sha256.slice(0,12))}…</code>`
+      : '<span class="warning">asset missing</span>';
+    const provenance=[
+      `${product.provider} · ${product.release}`,
+      product.mode,
+      product.target_name?`archive target ${product.target_name}`:null,
+      product.observed_at?`observed ${product.observed_at.slice(0,10)}`:null,
+      product.ra_deg==null||product.dec_deg==null?null:`${Number(product.ra_deg).toFixed(6)}, ${Number(product.dec_deg).toFixed(6)}`,
+      product.bibcode,
+    ].filter(Boolean).map(escapeHtml).join(' · ');
+    const sourceLink=[product.source_url,product.access_url].find(
+      value=>String(value||'').startsWith('https://')||String(value||'').startsWith('http://')
+    );
+    const heading=sourceLink
+      ? `<a href="${escapeHtml(sourceLink)}" target="_blank" rel="noopener">${escapeHtml(product.instrument)} · ${escapeHtml(product.source_id)}</a>`
+      : `${escapeHtml(product.instrument)} · ${escapeHtml(product.source_id)}`;
+    return `<details class="spectral-product" data-product="${product.product_id}" open><summary><strong>${heading}</strong> <span class="${product.included?'included':'excluded'}">${product.included?'included':'excluded'}</span></summary><div class="spectral-product-meta"><span>${provenance}</span><span>${asset}</span></div><div class="spectral-product-policy"><label>Observation <select class="spectral-observation-target">${targetOptions}</select></label><fieldset><legend>Contributors</legend><div class="spectral-contributors">${contributorChoices}</div></fieldset><div class="spectral-policy-actions"><button type="button" class="preview-spectral-assignment">Preview assignment</button><button type="button" class="preview-spectral-product-inclusion" data-included="${product.included?'false':'true'}">${product.included?'Exclude product':'Include product'}</button></div></div><table><thead><tr><th>segment</th><th>range</th><th>contributors</th><th>fit</th><th>policy</th><th>actions</th></tr></thead><tbody>${segments}</tbody></table></details>`;
+  }).join('');
+}
+async function loadSpectralProducts(){
+  const status=document.getElementById('spectra-status');
+  status.textContent='Loading spectral products…';
+  try{
+    const response=await fetch(`/api/target/${encodeURIComponent(window.SDB_TARGET)}/spectra`);
+    if(!response.ok)throw new Error(await response.text());
+    renderSpectralProducts(await response.json());
+    spectraLoaded=true;
+  }catch(error){
+    renderRequestError(status,error);
+  }
+}
+document.getElementById('spectra-products').addEventListener('click',()=>{
+  if(!spectraDialog.open)spectraDialog.showModal();
+  if(!spectraLoaded)loadSpectralProducts();
+});
+async function previewSpectralDecision(payload){
+  const output=document.getElementById('spectra-preview');
+  document.getElementById('apply-spectral-decision').disabled=true;
+  try{
+    spectralPayload=payload;
+    spectralPreview=await request('/api/spectra/preview',payload);
+    renderHumanSummary(output,spectralPreview);
+    prefillReason('spectra-reason',spectralPreview);
+    document.getElementById('apply-spectral-decision').disabled=!spectralPreview.has_changes;
+  }catch(error){
+    spectralPayload=null;
+    spectralPreview=null;
+    renderRequestError(output,error);
+  }
+}
+document.getElementById('spectra-products-list').addEventListener('click',event=>{
+  const button=event.target.closest('button');
+  if(!button)return;
+  const product=button.closest('.spectral-product');
+  const productId=Number(product.dataset.product);
+  if(button.classList.contains('preview-spectral-assignment')){
+    previewSpectralDecision({
+      action:'assign',product_id:productId,
+      observation_target:product.querySelector('.spectral-observation-target').value,
+      contributors:[...product.querySelectorAll('.spectral-product-contributor:checked')].map(input=>input.value),
+    });
+  }else if(button.classList.contains('preview-spectral-product-inclusion')){
+    previewSpectralDecision({action:'include_product',product_id:productId,included:button.dataset.included==='true'});
+  }else{
+    const row=button.closest('tr[data-segment]');
+    if(!row)return;
+    const segment=row.dataset.segment;
+    if(button.classList.contains('preview-spectral-segment-inclusion')){
+      previewSpectralDecision({action:'include_segment',product_id:productId,segment,included:button.dataset.included==='true'});
+    }else if(button.classList.contains('preview-spectral-segment-assignment')){
+      previewSpectralDecision({action:'assign_segment',product_id:productId,segment,contributors:[...row.querySelectorAll('.spectral-segment-contributor:checked')].map(input=>input.value)});
+    }else if(button.classList.contains('preview-spectral-segment-inherit')){
+      previewSpectralDecision({action:'inherit_segment',product_id:productId,segment});
+    }
+  }
+});
+document.getElementById('apply-spectral-decision').addEventListener('click',async()=>{
+  if(!spectralPayload||!spectralPreview)return;
+  const button=document.getElementById('apply-spectral-decision');
+  const output=document.getElementById('spectra-preview');
+  const actor=rememberActor(document.getElementById('spectra-actor').value);
+  const reason=document.getElementById('spectra-reason').value.trim();
+  if(!actor||!reason){alert('Actor and reason are required.');return;}
+  button.disabled=true;
+  try{
+    const value=await request('/api/spectra/apply',{
+      ...spectralPayload,
+      actor,
+      reason,
+      state_token:spectralPreview.state_token,
+    });
+    renderHumanSummary(output,value);
+    spectralPayload=null;
+    spectralPreview=null;
+    await loadSpectralProducts();
+  }catch(error){
+    renderRequestError(output,error);
+    button.disabled=false;
+  }
+});

@@ -6,13 +6,14 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 from astropy.io import fits
 from astropy.table import Table
+from astropy.time import Time
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -43,6 +44,26 @@ class SegmentSummary:
     point_count: int | None = None
     resolving_power: float | None = None
     aperture: dict[str, object] | None = None
+    metadata: dict[str, object] | None = None
+
+
+@dataclass(frozen=True)
+class SpectralInspection:
+    """Portable metadata inferred from one supported reduced product."""
+
+    segments: tuple[SegmentSummary, ...]
+    provider: str | None = None
+    release: str | None = None
+    product_key: str | None = None
+    source_id: str | None = None
+    instrument: str | None = None
+    mode: str | None = None
+    observation_id: str | None = None
+    target_name: str | None = None
+    ra_deg: float | None = None
+    dec_deg: float | None = None
+    observed_at: datetime | None = None
+    bibcode: str | None = None
     metadata: dict[str, object] | None = None
 
 
@@ -324,6 +345,16 @@ class SpectralService:
                     "instrument": product.instrument,
                     "mode": product.mode,
                     "observation_id": product.observation_id,
+                    "target_name": product.target_name,
+                    "ra_deg": product.ra_deg,
+                    "dec_deg": product.dec_deg,
+                    "observed_at": (
+                        None if product.observed_at is None
+                        else product.observed_at.isoformat()
+                    ),
+                    "bibcode": product.bibcode,
+                    "source_url": product.source_url,
+                    "access_url": product.access_url,
                     "observation_target": (
                         None if association is None else association[1].sdbid
                     ),
@@ -338,6 +369,22 @@ class SpectralService:
                     "segments": segments,
                 })
             return result
+
+    def count(self, target_reference: str | int) -> int:
+        """Count distinct products associated with or contributed by a target."""
+        with self.sessions() as session:
+            target = _target(session, target_reference)
+            product_ids = set(session.scalars(
+                select(SpectralProductAssociation.product_id).where(
+                    SpectralProductAssociation.target_id == target.id,
+                )
+            ))
+            product_ids.update(session.scalars(
+                select(SpectralProductContributor.product_id).where(
+                    SpectralProductContributor.target_id == target.id,
+                )
+            ))
+            return len(product_ids)
 
     def assign_product(
         self,
@@ -561,21 +608,30 @@ class SpectralService:
 
 def inspect_spectral_file(path: Path, format: str) -> tuple[SegmentSummary, ...]:
     """Read only enough of a supported asset to index its fit segments."""
+    return inspect_spectral_asset(path, format).segments
+
+
+def inspect_spectral_asset(path: str | Path, format: str) -> SpectralInspection:
+    """Inspect segments and infer provider metadata where the format permits."""
+    path = Path(path).expanduser().resolve()
+    format = _text(format, "format").lower()
     if format in {"cassis-irs", "cassis_irs", "irsstare"}:
-        return _inspect_cassis(path)
+        return _inspect_cassis_asset(path)
     if format == "csv":
         values = np.genfromtxt(path, delimiter=",", comments="#")
         if values.ndim != 2 or values.shape[1] < 3:
             raise ValueError("spectral CSV needs wavelength, flux, and uncertainty columns")
         usable = np.all(np.isfinite(values[:, :3]), axis=1)
-        return (_summary("spectrum", values[usable, 0], None),)
+        return SpectralInspection(
+            segments=(_summary("spectrum", values[usable, 0], None),),
+        )
     raise ValueError(
         f"automatic inspection is not available for spectral format {format!r}; "
         "provide segment summaries"
     )
 
 
-def _inspect_cassis(path: Path) -> tuple[SegmentSummary, ...]:
+def _inspect_cassis_asset(path: Path) -> SpectralInspection:
     with fits.open(path, memmap=False) as hdus:
         data = hdus[0].data
         header = hdus[0].header
@@ -626,11 +682,53 @@ def _inspect_cassis(path: Path) -> tuple[SegmentSummary, ...]:
             )
     if not result:
         raise ValueError("CASSIS product contains no usable spectral segments")
-    return tuple(sorted(result, key=lambda row: row.wavelength_min_um or 0.0))
+    aor = str(header.get("AORKEY") or "").strip() or None
+    cassis_version = str(header.get("CASVE") or "").strip() or None
+    low_resolution = any(value.key.startswith(("SL", "LL")) for value in result)
+    observed_at = None
+    if header.get("MJD_OBS") is not None:
+        observed_at = Time(
+            float(header["MJD_OBS"]), format="mjd", scale="utc"
+        ).to_datetime(timezone=timezone.utc)
+    metadata = {
+        key.lower(): header[key]
+        for key in (
+            "TELESCOP", "INSTRUME", "CREATOR", "CAL_SET", "AOT_TYPE",
+            "AORLABEL", "PROGID", "PROCYCL", "CAMPAIGN", "OBJECT",
+            "OBJTYPE", "PA", "PA_SLT", "PA_FOV", "RA_RQST", "DEC_RQST",
+            "RA_SLT", "DEC_SLT", "EXTENT", "DETLVL", "RESOLV1",
+            "RESOLV2",
+        )
+        if header.get(key) is not None
+    }
+    product_key = None if aor is None else f"{aor}:{path.stem}"
+    return SpectralInspection(
+        segments=tuple(sorted(
+            result, key=lambda row: row.wavelength_min_um or 0.0,
+        )),
+        provider="cassis_irs",
+        release=None if cassis_version is None else f"CASSIS {cassis_version}",
+        product_key=product_key,
+        source_id=aor or path.stem,
+        instrument="Spitzer IRS",
+        mode="low-resolution" if low_resolution else "high-resolution",
+        observation_id=aor,
+        target_name=(
+            str(header["OBJECT"]).strip() if header.get("OBJECT") else None
+        ),
+        ra_deg=_optional_float(header.get("RA_AVG", header.get("RA_RQST"))),
+        dec_deg=_optional_float(header.get("DEC_AVG", header.get("DEC_RQST"))),
+        observed_at=observed_at,
+        bibcode=(
+            "2011ApJS..196....8L" if low_resolution
+            else "2015ApJS..218...21L"
+        ),
+        metadata=metadata,
+    )
 
 
 def _summary(key, wavelengths, resolving_power):
-    values = np.asarray(wavelengths, dtype=float)
+    values = np.unique(np.asarray(wavelengths, dtype=float))
     return SegmentSummary(
         key=key,
         wavelength_min_um=float(np.min(values)),
@@ -693,6 +791,10 @@ def _text(value, label):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} is required")
     return value.strip()
+
+
+def _optional_float(value):
+    return None if value is None else float(value)
 
 
 def _target(session, reference) -> Target:

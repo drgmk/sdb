@@ -13,6 +13,8 @@ from ..fitting_groups import fitting_group_report
 from ..hierarchy.system_context import HierarchySystemContextService
 from ..identity_duplicates import target_duplicate_reviews
 from ..targets import resolve_target
+from ..spectra import SpectralService
+from ..spectra.readiness import spectral_readiness_by_target
 from ..models.catalogs import IrasSourceFamily, RawCatalogRow
 from .dashboard import review_dashboard_report
 
@@ -32,6 +34,8 @@ class TargetWorkspace:
     catalog_update_available: bool
     nearby_import_available: bool
     possible_duplicates: tuple[dict[str, object], ...]
+    spectral_product_count: int
+    spectral_review: tuple[dict[str, object], ...]
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -46,6 +50,8 @@ class TargetWorkspace:
             "catalog_coverage": list(self.catalog_coverage),
             "target_position": self.target_position,
             "possible_duplicates": list(self.possible_duplicates),
+            "spectral_product_count": self.spectral_product_count,
+            "spectral_review": list(self.spectral_review),
             "capabilities": {
                 "catalog_update": self.catalog_update_available,
                 "nearby_import": self.nearby_import_available,
@@ -126,6 +132,12 @@ def build_target_workspace(
                 requested.id, []
             )
         )
+        requested_target_id = requested.id
+    spectral_review = tuple(
+        spectral_readiness_by_target(
+            session_factory, {requested_target_id},
+        ).get(requested_target_id, [])
+    )
     return TargetWorkspace(
         sdbid=sdbid,
         display_name=display_name,
@@ -142,6 +154,10 @@ def build_target_workspace(
         catalog_update_available=catalog_update_available,
         nearby_import_available=nearby_import_available,
         possible_duplicates=duplicate_rows,
+        spectral_product_count=SpectralService(
+            session_factory, ".",
+        ).count(sdbid),
+        spectral_review=spectral_review,
     )
 
 

@@ -19,7 +19,7 @@ from sdb_identity.models.spectra import (
 from sdb_identity.package_export import PackageExportService
 from sdb_identity.samples.service import SampleService
 from sdb_identity.service import AddRequest, IdentityService
-from sdb_identity.spectra import SpectralService
+from sdb_identity.spectra import SpectralService, inspect_spectral_asset
 from sdb_identity.spectra.service import inspect_spectral_file
 
 
@@ -67,13 +67,30 @@ def test_cassis_inspection_indexes_actual_low_resolution_modules(tmp_path):
         hdu.header[f"COL{index:02d}DEF"] = name
     hdu.header["BUNIT"] = "Jy"
     hdu.header["CASVE"] = "7"
+    hdu.header["AORKEY"] = "5362176"
+    hdu.header["OBJECT"] = "HD_8907_1"
+    hdu.header["RA_AVG"] = 22.1432
+    hdu.header["DEC_AVG"] = 42.2676
+    hdu.header["MJD_OBS"] = 53372.919
     hdu.writeto(path)
 
-    segments = inspect_spectral_file(path, "cassis-irs")
+    inspection = inspect_spectral_asset(path, "cassis-irs")
+    segments = inspection.segments
 
     assert [value.key for value in segments] == ["SL1", "LL2", "LL1"]
     assert [value.point_count for value in segments] == [8, 7, 9]
     assert all(value.resolving_power == 100 for value in segments)
+    assert inspection.provider == "cassis_irs"
+    assert inspection.release == "CASSIS 7"
+    assert inspection.product_key == "5362176:cassis"
+    assert inspection.source_id == "5362176"
+    assert inspection.instrument == "Spitzer IRS"
+    assert inspection.mode == "low-resolution"
+    assert inspection.observation_id == "5362176"
+    assert inspection.target_name == "HD_8907_1"
+    assert inspection.ra_deg == pytest.approx(22.1432)
+    assert inspection.dec_deg == pytest.approx(42.2676)
+    assert inspection.observed_at.isoformat().startswith("2005-01-02")
 
 
 def test_local_spectrum_import_is_canonical_and_audited(

@@ -13,6 +13,7 @@ from ..pages import (
 from ..sky_render import render_review_sky_html
 from ..context import ReviewWebContext
 from ..sky_view import build_review_sky_view
+from ...spectra import SpectralService
 from ..workspace import build_target_workspace, queue_filters
 
 
@@ -158,6 +159,18 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 search=search,
                 position=position,
             ).as_dict()
+        except (KeyError, ValueError) as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.get("/api/target/{sdbid}/spectra")
+    def target_spectra_api(sdbid: str):
+        try:
+            return {
+                "target": sdbid,
+                "products": SpectralService(
+                    context.session_factory, ".",
+                ).status(sdbid),
+            }
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 

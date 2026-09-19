@@ -121,6 +121,7 @@ def test_dashboard_lists_clean_unassigned_mixed_and_no_photometry_targets(
         "catalog_review_target_count": 0,
         "catalog_review_result_count": 0,
         "possible_duplicate_target_count": 0,
+        "spectral_review_target_count": 0,
         "detection_count": 3,
         "unassigned_detection_count": 1,
         "mixed_detection_count": 1,

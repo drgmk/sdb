@@ -13,6 +13,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..catalogs.decisions import CatalogDecisionService
 from ..models.catalogs import CatalogResultDecision, CatalogRun, RawCatalogRow
 from ..models.identity import Target
+from ..models.spectra import (
+    SpectralProduct,
+    SpectralProductAssociation,
+    SpectralProductContributor,
+    SpectralSegment,
+    SpectralSegmentContributor,
+)
+from ..spectra import SpectralService
+from ..targets import resolve_target
 from .actions import (
     review_catalog_target_association_decision,
     review_detection_decision,
@@ -294,6 +303,251 @@ def review_provider_result_command(
             )
     value = {**base, "mode": "applied", "applied": result.__dict__}
     return _with_human_summary(value, _provider_result_summary(value))
+
+
+def review_spectral_command(
+    session_factory: sessionmaker[Session],
+    payload: dict[str, object],
+    *,
+    apply: bool,
+) -> dict[str, object]:
+    """Preview or apply one product/segment spectral policy change."""
+    product_id = int(payload["product_id"])
+    action = str(payload["action"])
+    allowed = {
+        "assign", "include_product", "include_segment",
+        "assign_segment", "inherit_segment",
+    }
+    if action not in allowed:
+        raise ValueError(f"unknown spectral action: {action}")
+    with session_factory() as session:
+        before = _spectral_state(session, product_id)
+        token = hashlib.sha256(
+            json.dumps(before, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        product = session.get(SpectralProduct, product_id)
+        if action == "assign":
+            observation = resolve_target(
+                session, str(payload["observation_target"])
+            )
+            if observation is None:
+                raise KeyError(
+                    f"target not found: {payload['observation_target']}"
+                )
+            contributor_values = tuple(dict.fromkeys(
+                str(value) for value in payload.get("contributors", [])
+            ))
+            if not contributor_values:
+                raise ValueError("at least one spectral contributor is required")
+            contributor_targets = []
+            for value in contributor_values:
+                target = resolve_target(session, value)
+                if target is None:
+                    raise KeyError(f"target not found: {value}")
+                contributor_targets.append(target)
+            desired = {
+                "observation_target": observation.sdbid,
+                "contributors": sorted(
+                    target.sdbid for target in contributor_targets
+                ),
+            }
+            has_changes = desired != {
+                "observation_target": before["observation_target"],
+                "contributors": before["contributors"],
+            }
+            change = (
+                f"Assign {product.source_id} to {observation.sdbid} with "
+                f"contributors {', '.join(desired['contributors'])}."
+            )
+            suggested_reason = (
+                f"Assigned spectrum {product.source_id} to "
+                f"{observation.sdbid} with contributors "
+                f"{', '.join(desired['contributors'])}"
+            )
+        elif action == "include_product":
+            included = _required_bool(payload.get("included"), "included")
+            has_changes = included != before["included"]
+            change = (
+                f"{'Include' if included else 'Exclude'} {product.source_id} "
+                "for fitting."
+            )
+            suggested_reason = (
+                f"{'Included' if included else 'Excluded'} spectrum "
+                f"{product.source_id} from fitting"
+            )
+        else:
+            segment_key = str(payload["segment"])
+            segment = next(
+                (row for row in before["segments"] if row["key"] == segment_key),
+                None,
+            )
+            if segment is None:
+                raise KeyError(f"spectral segment not found: {segment_key}")
+            if action == "include_segment":
+                included = _required_bool(payload.get("included"), "included")
+                has_changes = (
+                    segment["included_override"] is None
+                    or segment["included_override"] != included
+                )
+                change = (
+                    f"{'Include' if included else 'Exclude'} "
+                    f"{product.source_id} {segment_key}; override product state."
+                )
+            elif action == "assign_segment":
+                contributor_values = tuple(dict.fromkeys(
+                    str(value) for value in payload.get("contributors", [])
+                ))
+                if not contributor_values:
+                    raise ValueError("segment contributors cannot be empty")
+                desired_contributors = []
+                for value in contributor_values:
+                    target = resolve_target(session, value)
+                    if target is None:
+                        raise KeyError(f"target not found: {value}")
+                    desired_contributors.append(target.sdbid)
+                desired_contributors.sort()
+                has_changes = (
+                    not segment["contributors_overridden"]
+                    or desired_contributors != segment["contributors"]
+                )
+                change = (
+                    f"Set {product.source_id} {segment_key} contributors to "
+                    f"{', '.join(desired_contributors)}."
+                )
+            else:
+                has_changes = bool(
+                    segment["contributors_overridden"]
+                    or segment["included_override"] is not None
+                )
+                change = (
+                    f"Restore product defaults for {product.source_id} "
+                    f"{segment_key}."
+                )
+            suggested_reason = change.rstrip(".")
+
+    base = {
+        "mode": "preview" if not apply else "applied",
+        "action": action,
+        "product_id": product_id,
+        "has_changes": has_changes,
+        "state_token": token,
+        "suggested_reason": suggested_reason,
+        "before": before,
+    }
+    if not apply:
+        return _with_human_summary(base, {
+            "title": "Spectral decision ready",
+            "facts": [
+                f"Product: {before['instrument']} — {before['source_id']}",
+                f"Current contributors: {', '.join(before['contributors']) or 'none'}",
+            ],
+            "changes": [change] if has_changes else ["No state change."],
+            "warnings": [],
+        })
+    if str(payload.get("state_token", "")) != token:
+        raise ValueError("spectral state changed after preview; preview again")
+    actor = _optional_text(payload.get("actor"))
+    reason = _optional_text(payload.get("reason"))
+    service = SpectralService(session_factory, ".")
+    if action == "assign":
+        service.assign_product(
+            product_id,
+            str(payload["observation_target"]),
+            [str(value) for value in payload.get("contributors", [])],
+            actor=actor,
+            reason=reason,
+        )
+    elif action == "include_product":
+        service.set_product_included(
+            product_id, bool(payload["included"]),
+            actor=actor, reason=reason,
+        )
+    elif action == "include_segment":
+        service.set_segment_override(
+            product_id, str(payload["segment"]),
+            included=bool(payload["included"]),
+            actor=actor, reason=reason,
+        )
+    elif action == "assign_segment":
+        service.set_segment_override(
+            product_id, str(payload["segment"]),
+            contributors=[str(value) for value in payload.get("contributors", [])],
+            actor=actor, reason=reason,
+        )
+    else:
+        service.set_segment_override(
+            product_id, str(payload["segment"]),
+            inherit_contributors=True,
+            inherit_eligibility=True,
+            actor=actor, reason=reason,
+        )
+    with session_factory() as session:
+        after = _spectral_state(session, product_id)
+    return _with_human_summary({**base, "after": after}, {
+        "title": "Spectral decision applied",
+        "facts": [f"Product: {before['instrument']} — {before['source_id']}"],
+        "changes": [change],
+        "warnings": [],
+    })
+
+
+def _spectral_state(session: Session, product_id: int) -> dict[str, object]:
+    product = session.get(SpectralProduct, product_id)
+    if product is None:
+        raise KeyError(f"spectral product not found: {product_id}")
+    association = session.execute(
+        select(SpectralProductAssociation, Target)
+        .join(Target, Target.id == SpectralProductAssociation.target_id)
+        .where(SpectralProductAssociation.product_id == product_id)
+    ).one_or_none()
+    contributors = list(session.scalars(
+        select(Target.sdbid)
+        .join(
+            SpectralProductContributor,
+            SpectralProductContributor.target_id == Target.id,
+        )
+        .where(SpectralProductContributor.product_id == product_id)
+        .order_by(Target.sdbid)
+    ))
+    segments = []
+    for segment in session.scalars(
+        select(SpectralSegment)
+        .where(SpectralSegment.product_id == product_id)
+        .order_by(SpectralSegment.segment_key)
+    ):
+        segment_contributors = list(session.scalars(
+            select(Target.sdbid)
+            .join(
+                SpectralSegmentContributor,
+                SpectralSegmentContributor.target_id == Target.id,
+            )
+            .where(SpectralSegmentContributor.segment_id == segment.id)
+            .order_by(Target.sdbid)
+        ))
+        segments.append({
+            "key": segment.segment_key,
+            "contributors_overridden": segment.contributors_overridden,
+            "contributors": (
+                segment_contributors if segment.contributors_overridden
+                else contributors
+            ),
+            "included_override": segment.included_override,
+        })
+    return {
+        "product_id": product.id,
+        "source_id": product.source_id,
+        "instrument": product.instrument,
+        "observation_target": None if association is None else association[1].sdbid,
+        "contributors": contributors,
+        "included": product.included,
+        "segments": segments,
+    }
+
+
+def _required_bool(value: object, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{label} must be true or false")
+    return value
 
 
 def _optional_choice(value: object) -> str | None:

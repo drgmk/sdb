@@ -27,15 +27,116 @@ from sdb_identity.models.metadata import MetadataRun, SimbadMetadata
 from sdb_identity.providers import ProviderError, SimbadNeighbour
 from sdb_identity.photometry.assignments import assign_measurement_target
 from sdb_identity.review.app import create_review_app, serve_review_ui
+from sdb_identity.review.dashboard import review_dashboard_report
 from sdb_identity.samples.service import SampleService
 from sdb_identity.identifiers import normalize_identifier
 from sdb_identity.service import AddRequest, IdentityService
+from sdb_identity.spectra import SpectralService
+from sdb_identity.models.spectra import SpectralAsset
 from sdb_identity.update import UpdateItem, UpdateSummary
 from tests.fakes import FakeSimbad, astrometry, simbad_result
 from tests.test_review_actions import _wise_measurements
 from tests.test_catalog import FakeCatalog, candidate
 from tests.test_system_expansion import _root_with_metadata
 from tests.test_system_photometry_foundation import _configured_system
+
+
+def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10, dec_deg=-20)
+    )
+    spectrum = tmp_path / "spectrum.csv"
+    spectrum.write_text("5,1,0.1\n10,2,0.2\n20,1,0.1\n", encoding="utf-8")
+    SpectralService(session_factory, tmp_path / "assets").import_file(
+        spectrum,
+        provider="local",
+        release="test",
+        product_key="one",
+        source_id="spectrum one",
+        format="csv",
+        observation_target=target.sdbid,
+        contributors=[target.sdbid],
+        actor="test",
+        instrument="test spectrograph",
+    )
+    client = TestClient(create_review_app(session_factory, all_targets=True))
+
+    page = client.get(f"/target/{target.sdbid}")
+    assert page.status_code == 200
+    assert '>Spectra 1</button>' in page.text
+    assert 'id="spectra-dialog"' in page.text
+    assert "loadSpectralProducts" in page.text
+
+    response = client.get(f"/api/target/{target.sdbid}/spectra")
+    assert response.status_code == 200
+    product = response.json()["products"][0]
+    assert product["source_id"] == "spectrum one"
+    assert product["target_name"] is None
+    assert product["observed_at"] is None
+    assert product["contributors"] == [target.sdbid]
+    assert product["segments"][0]["key"] == "spectrum"
+    assert product["segments"][0]["contributors_inherited"] is True
+
+    preview = client.post("/api/spectra/preview", json={
+        "action": "include_segment",
+        "product_id": product["product_id"],
+        "segment": "spectrum",
+        "included": False,
+    })
+    assert preview.status_code == 200
+    assert preview.json()["has_changes"] is True
+    assert preview.json()["suggested_reason"]
+    applied = client.post("/api/spectra/apply", json={
+        "action": "include_segment",
+        "product_id": product["product_id"],
+        "segment": "spectrum",
+        "included": False,
+        "actor": "browser reviewer",
+        "reason": preview.json()["suggested_reason"],
+        "state_token": preview.json()["state_token"],
+    })
+    assert applied.status_code == 200
+    refreshed = client.get(f"/api/target/{target.sdbid}/spectra").json()
+    segment = refreshed["products"][0]["segments"][0]
+    assert segment["included"] is False
+    assert segment["eligibility_inherited"] is False
+
+
+def test_review_ui_flags_included_spectrum_without_asset(
+    session_factory, tmp_path,
+):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10, dec_deg=-20)
+    )
+    spectrum = tmp_path / "spectrum.csv"
+    spectrum.write_text("5,1,0.1\n10,2,0.2\n", encoding="utf-8")
+    imported = SpectralService(
+        session_factory, tmp_path / "assets",
+    ).import_file(
+        spectrum,
+        provider="local",
+        release="test",
+        product_key="missing-asset",
+        source_id="spectrum missing asset",
+        format="csv",
+        observation_target=target.sdbid,
+        contributors=[target.sdbid],
+        actor="test",
+        instrument="test spectrograph",
+    )
+    with session_factory.begin() as session:
+        session.delete(session.get(SpectralAsset, imported.asset_id))
+
+    client = TestClient(create_review_app(session_factory, all_targets=True))
+    page = client.get(f"/target/{target.sdbid}")
+    assert page.status_code == 200
+    assert 'id="spectra-products" class="needs-attention"' in page.text
+    assert "complete spectrum: attach the spectral asset" in page.text
+
+    report = review_dashboard_report(session_factory, all_targets=True)
+    row = next(value for value in report["rows"] if value["sdbid"] == target.sdbid)
+    assert row["classification"] == "spectral_product_review"
+    assert row["spectral_review"][0]["issues"] == ["missing_asset"]
 
 
 def test_catalog_overview_routes_are_structured_and_expandable(session_factory):

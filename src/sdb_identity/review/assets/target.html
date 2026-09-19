@@ -7,6 +7,7 @@
     $navigation
     <div class="header-actions">
       $external_resources
+      <button id="spectra-products" class="$spectra_class" type="button">$spectra_label</button>
       <button id="nearby-import" type="button"$nearby_import_disabled title="$nearby_import_title">Import nearby</button>
       <button id="catalog-coverage" class="$coverage_class" type="button">$coverage_label</button>
       <button id="classify-target" class="$role_button_class" type="button">$role_button_label</button>
@@ -62,6 +63,15 @@
     <div class="dialog-actions"><button id="preview-relatives" type="button">Refresh relatives</button><button id="apply-relatives" type="button" disabled>Import selected relatives</button></div>
     <div id="relatives-preview" class="change-summary muted">Open this dialog from Immediate SIMBAD relatives in the system column.</div>
   </dialog>
+  <dialog id="spectra-dialog" class="spectra-dialog">
+    <form method="dialog" class="dialog-header"><div><h2>Spectra</h2><code>$requested_target_label</code></div><button value="cancel" aria-label="Close spectra dialog">×</button></form>
+    <p>Products inherit one contributor assignment and fit-inclusion state across their segments unless an explicit segment override is shown.</p>
+    <div id="spectra-status" class="change-summary muted">Open this dialog to load spectral products.</div>
+    <div id="spectra-products-list" class="spectra-products-list"></div>
+    <section class="decision-meta"><label>Actor <input id="spectra-actor" value="$default_actor"></label><label>Reason <input id="spectra-reason" placeholder="Preview suggests a reason"></label></section>
+    <div class="dialog-actions"><button id="apply-spectral-decision" type="button" disabled>Apply spectral decision</button></div>
+    <div id="spectra-preview" class="change-summary muted">Choose a product or segment action to preview it.</div>
+  </dialog>
   <dialog id="nearby-import-dialog" class="nearby-import-dialog">
     <form method="dialog" class="dialog-header"><div><h2>Import nearby SIMBAD objects</h2><code>$requested_target_label</code></div><button value="cancel" aria-label="Close nearby import dialog">×</button></form>
     <p>Search around the target position, select new objects, then import them with configured provider coverage. Angular proximity alone does not create a system relationship or sample membership.</p>
@@ -84,5 +94,5 @@
     <div id="catalog-coverage-preview" class="change-summary muted">Open this dialog to check direct provider coverage.</div>
   </dialog>
 </main>
-<script>window.SDB_TARGET=$sdbid_json;window.SDB_TARGET_NAMES=$target_names_json;window.SDB_RAW_ROW_DETECTIONS=$raw_row_detections_json;window.SDB_CATALOG_UPDATE_AVAILABLE=$catalog_update_available_json;window.SDB_DEFAULT_ACTOR=$default_actor_json;window.SDB_REVIEW_SESSION=$review_session_id_json;</script>
+<script>window.SDB_TARGET=$sdbid_json;window.SDB_TARGET_NAMES=$target_names_json;window.SDB_FIT_TARGETS=$fit_targets_json;window.SDB_RAW_ROW_DETECTIONS=$raw_row_detections_json;window.SDB_CATALOG_UPDATE_AVAILABLE=$catalog_update_available_json;window.SDB_DEFAULT_ACTOR=$default_actor_json;window.SDB_REVIEW_SESSION=$review_session_id_json;</script>
 <script>$workspace_js</script>
