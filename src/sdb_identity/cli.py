@@ -21,6 +21,7 @@ from .commands.photometry import register_photometry_parser, run_photometry_comm
 from .commands.reference import register_reference_parser, run_reference_command
 from .commands.review import REVIEW_COMMANDS, register_review_parsers, run_review_command
 from .commands.samples import register_sample_parser, run_sample_command
+from .commands.spectra import register_spectra_parser, run_spectra_command
 from .commands.targets import TARGET_COMMANDS, register_target_parsers, run_target_command
 from .commands.update import register_update_parser, run_update_command
 from .database import init_database, make_session_factory
@@ -136,6 +137,9 @@ def parser() -> argparse.ArgumentParser:
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
     )
     register_reference_parser(commands, _add_parser)
+    register_spectra_parser(
+        commands, _add_parser, _add_actor_argument, _add_reason_argument,
+    )
     return result
 
 
@@ -192,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_photometry_command(context)
     if args.command == "dataset":
         return run_dataset_command(context)
+    if args.command == "spectra":
+        return run_spectra_command(context)
 
 
 if __name__ == "__main__":

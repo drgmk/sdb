@@ -60,7 +60,7 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     manifest = json.loads((tmp_path / f"export-{result.run_id}-manifest.json").read_text())
     assert manifest["schema"] == "sdb-fit-package-export"
     assert manifest["selection"]["sample"] == "science"
-    assert manifest["database_revision"] == "0004_target_duplicate_reviews"
+    assert manifest["database_revision"] == "0005_spectral_products"
     assert manifest["items"][0]["sdbid"] == target.sdbid
     assert manifest["items"][0]["output"] == (
         f"{target.sdbid}/{target.sdbid}-rawphot.txt"
@@ -76,6 +76,7 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     }]
     assert manifest["packages"][0]["directory"] == target.sdbid
     assert manifest["packages"][0]["joint_fit"] is None
+    assert manifest["packages"][0]["spectra"] is None
     assert manifest["packages"][0]["model_sdbids"] == [target.sdbid]
     assert manifest["packages"][0]["observation_sdbids"] == [target.sdbid]
     assert not (tmp_path / target.sdbid / "joint-fit.yml").exists()

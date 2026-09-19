@@ -82,6 +82,7 @@ def _run_export(context: CliContext) -> int:
             context.require_sessions(),
             reporter=context.reporter,
             workers=args.workers,
+            asset_root=context.config.asset_root(),
         ).export(
             output_dir,
             target_reference=args.target,

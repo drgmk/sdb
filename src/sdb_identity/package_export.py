@@ -24,6 +24,7 @@ from .models.exports import ExportItem, ExportRun
 from .progress import NULL_PROGRESS, ProgressReporter
 from .samples.service import SampleService
 from .selection import resolve_target_selection
+from .spectra.export import export_package_spectra
 
 
 @dataclass(frozen=True)
@@ -65,12 +66,16 @@ class PackageExportService:
         *,
         reporter: ProgressReporter | None = None,
         workers: int = 1,
+        asset_root: str | Path | None = None,
     ):
         self.sessions = session_factory
         self.reporter = reporter or NULL_PROGRESS
         if workers < 1:
             raise ValueError("workers must be at least 1")
         self.workers = workers
+        self.asset_root = (
+            None if asset_root is None else Path(asset_root).expanduser().resolve()
+        )
 
     def export(
         self,
@@ -218,18 +223,6 @@ class PackageExportService:
                 watermark_by_target_id[item["target_id"]] = item[
                     "dirty_event_watermark"
                 ]
-        for item in items:
-            with self.sessions.begin() as session:
-                session.add(ExportItem(
-                    run_id=run_id,
-                    target_id=item["target_id"],
-                    package_id=package_by_target_id[item["target_id"]],
-                    status=item["status"],
-                    output_path=item["output"],
-                    sha256=item["sha256"],
-                    error=item["error"],
-                ))
-
         completed_at = datetime.now(timezone.utc)
         items_by_target_id = {item["target_id"]: item for item in items}
         package_rows = []
@@ -244,6 +237,7 @@ class PackageExportService:
             package_dir = output_dir / package.directory_name
             joint_fit_path = package_dir / "joint-fit.yml"
             joint_fit = None
+            spectra = None
             if not package_failed:
                 expected_rawphot_names = {
                     f"{observation.sdbid}-rawphot.txt"
@@ -271,6 +265,34 @@ class PackageExportService:
                 else:
                     joint_fit_path.unlink(missing_ok=True)
                 (package_dir / "joint-fit.json").unlink(missing_ok=True)
+                try:
+                    with self.sessions() as session:
+                        spectral_export = export_package_spectra(
+                            session,
+                            package_dir,
+                            package.model_sdbids,
+                            asset_root=self.asset_root,
+                        )
+                    if spectral_export is not None:
+                        spectra = {
+                            "path": str(
+                                (package_dir / spectral_export.path).relative_to(
+                                    output_dir
+                                )
+                            ),
+                            "sha256": spectral_export.sha256,
+                            "product_count": spectral_export.product_count,
+                            "files": [
+                                str((package_dir / value).relative_to(output_dir))
+                                for value in spectral_export.files
+                            ],
+                        }
+                except (OSError, ValueError) as error:
+                    package_failed = True
+                    for item in package_items:
+                        if item["status"] != "failed":
+                            item["status"] = "failed"
+                            item["error"] = str(error)
             package_rows.append({
                 "package_id": package.package_id,
                 "directory": package.directory_name,
@@ -283,9 +305,21 @@ class PackageExportService:
                     for observation in package.observations
                 ],
                 "joint_fit": joint_fit,
+                "spectra": spectra,
             })
 
         failed = sum(item["status"] == "failed" for item in items)
+        for item in items:
+            with self.sessions.begin() as session:
+                session.add(ExportItem(
+                    run_id=run_id,
+                    target_id=item["target_id"],
+                    package_id=package_by_target_id[item["target_id"]],
+                    status=item["status"],
+                    output_path=item["output"],
+                    sha256=item["sha256"],
+                    error=item["error"],
+                ))
         manifest_path = output_dir / f"export-{run_id}-manifest.json"
         manifest_items = []
         for item in items:

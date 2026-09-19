@@ -79,6 +79,19 @@ def test_export_root_can_come_from_config_or_environment(tmp_path, monkeypatch):
     assert value.export_root() == overridden
 
 
+def test_asset_root_can_come_from_config_or_environment(tmp_path, monkeypatch):
+    config = tmp_path / "assets.toml"
+    configured = tmp_path / "configured-assets"
+    overridden = tmp_path / "overridden-assets"
+    config.write_text(f'[assets]\nroot = "{configured}"\n')
+
+    value = load_config(config)
+    assert value.asset_root() == configured
+    monkeypatch.setenv("SDB_ASSET_ROOT", str(overridden))
+    assert value.asset_root() == overridden
+
+
+
 def test_reference_ensure_fetches_only_missing_and_stale():
     now = datetime(2026, 7, 27, tzinfo=timezone.utc)
 

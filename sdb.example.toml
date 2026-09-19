@@ -14,6 +14,11 @@ providers = ["all"]
 # Canonical root containing one directory per SDF fitting group.
 # root = "/srv/sdb/seds/masters"
 
+[assets]
+# Authoritative checksum-backed files, currently reduced spectra. Database
+# records contain paths relative to this root; do not put this inside export.
+# root = "/srv/sdb/assets"
+
 [operator]
 # actor = "your name"
 

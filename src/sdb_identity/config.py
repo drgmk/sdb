@@ -89,6 +89,17 @@ class SdbConfig:
             raise ValueError("export.root must be a non-empty path string")
         return Path(value).expanduser()
 
+    def asset_root(self) -> Path | None:
+        """Return the root of checksum-backed local assets, when configured."""
+        value = os.environ.get("SDB_ASSET_ROOT")
+        if value is None:
+            value = self.section("assets").get("root")
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("assets.root must be a non-empty path string")
+        return Path(value).expanduser()
+
     def apply_environment_defaults(self) -> None:
         mirrors = self.section("mirrors")
         operator = self.section("operator")
