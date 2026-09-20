@@ -3,12 +3,48 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String,
-    Text, UniqueConstraint,
+    Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer,
+    String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import AuditedActionMixin, Base, utcnow
+
+
+class SpectralObservationIndex(Base):
+    """Compact provider observation metadata used before product acquisition."""
+
+    __tablename__ = "spectral_observation_index"
+    __table_args__ = (
+        UniqueConstraint("provider", "release", "observation_key"),
+        Index(
+            "ix_spectral_observation_index_provider_dec_ra",
+            "provider", "dec_deg", "ra_deg",
+        ),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(
+        String(40), nullable=False, index=True,
+    )
+    release: Mapped[str] = mapped_column(String(100), nullable=False)
+    observation_key: Mapped[str] = mapped_column(
+        String(160), nullable=False, index=True,
+    )
+    instrument: Mapped[str] = mapped_column(String(80), nullable=False)
+    mode: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_name: Mapped[str | None] = mapped_column(String(200))
+    ra_deg: Mapped[float] = mapped_column(Float, nullable=False)
+    dec_deg: Mapped[float] = mapped_column(Float, nullable=False, index=True)
+    observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True,
+    )
+    source_url: Mapped[str | None] = mapped_column(Text)
+    source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False,
+    )
 
 
 class SpectrumRun(Base):

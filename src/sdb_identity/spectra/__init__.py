@@ -15,6 +15,15 @@ from .legacy import (
     import_legacy_spectra,
     read_legacy_spectrum_dump,
 )
+from .spitzer import (
+    SpitzerIndexSummary,
+    SpitzerLogRead,
+    SpitzerObservation,
+    SpitzerObservationMatch,
+    index_spitzer_observation_log,
+    read_spitzer_observation_log,
+    search_spitzer_observations,
+)
 
 __all__ = [
     "SegmentSummary", "SpectralImport", "SpectralInspection",
@@ -22,4 +31,7 @@ __all__ = [
     "LegacySpectrumDump", "LegacySpectrumExclusion", "LegacySpectrumRow",
     "LegacyTargetMatch", "import_legacy_spectra",
     "read_legacy_spectrum_dump",
+    "SpitzerIndexSummary", "SpitzerLogRead", "SpitzerObservation",
+    "SpitzerObservationMatch", "index_spitzer_observation_log",
+    "read_spitzer_observation_log", "search_spitzer_observations",
 ]

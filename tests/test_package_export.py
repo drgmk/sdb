@@ -60,7 +60,7 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     manifest = json.loads((tmp_path / f"export-{result.run_id}-manifest.json").read_text())
     assert manifest["schema"] == "sdb-fit-package-export"
     assert manifest["selection"]["sample"] == "science"
-    assert manifest["database_revision"] == "0005_spectral_products"
+    assert manifest["database_revision"] == "0006_spectral_observation_index"
     assert manifest["items"][0]["sdbid"] == target.sdbid
     assert manifest["items"][0]["output"] == (
         f"{target.sdbid}/{target.sdbid}-rawphot.txt"

@@ -8,7 +8,7 @@ from sdb_identity.database import init_database, make_engine
 from sdb_identity.models import Base
 
 
-CURRENT_REVISION = "0005_spectral_products"
+CURRENT_REVISION = "0006_spectral_observation_index"
 
 CURRENT_VIEWS = {
     "alma_archive_status",

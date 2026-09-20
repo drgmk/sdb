@@ -96,6 +96,39 @@ def register_spectra_parser(
     add_actor_argument(legacy)
     add_reason_argument(legacy)
 
+    index_spitzer = subcommands.add_parser(
+        "index-spitzer",
+        help="index a local official Spitzer observation log",
+        description=(
+            "Load positioned IRS staring observations from the official "
+            "Spitzer mission log into a compact local discovery index. This "
+            "does not download or create CASSIS spectral products."
+        ),
+    )
+    index_spitzer.add_argument("file", help="downloaded Spitzer observation log")
+    index_spitzer.add_argument(
+        "--release", default="mission-final",
+        help="index release name (default: mission-final)",
+    )
+    index_spitzer.add_argument(
+        "--source-url", help="provenance URL for a mirrored/local log",
+    )
+
+    search_spitzer = subcommands.add_parser(
+        "search-spitzer",
+        help="find locally indexed IRS staring observations near a target",
+        description=(
+            "Searches the local Spitzer observation index at each AOR's "
+            "observing epoch, including target proper motion. It does not "
+            "contact SHA or CASSIS."
+        ),
+    )
+    search_spitzer.add_argument("target")
+    search_spitzer.add_argument(
+        "--radius", type=float, default=6.0,
+        help="match radius in arcsec (default: 6)",
+    )
+
     status = subcommands.add_parser(
         "status", help="show spectra relevant to a target",
     )
@@ -214,6 +247,32 @@ def run_spectra_command(context: CliContext) -> int:
                 limit=args.limit,
             )
             print(context.json(result, sort_keys=True))
+        elif args.spectra_command == "index-spitzer":
+            from ..spectra.spitzer import (
+                SPITZER_OBSLOG_URL,
+                index_spitzer_observation_log,
+            )
+
+            result = index_spitzer_observation_log(
+                context.require_sessions(),
+                args.file,
+                release=args.release,
+                source_url=args.source_url or SPITZER_OBSLOG_URL,
+            )
+            print(context.json(asdict(result), sort_keys=True))
+        elif args.spectra_command == "search-spitzer":
+            from ..spectra.spitzer import search_spitzer_observations
+
+            result = search_spitzer_observations(
+                context.require_sessions(),
+                args.target,
+                radius_arcsec=args.radius,
+            )
+            print(context.json({
+                "target": args.target,
+                "radius_arcsec": args.radius,
+                "observations": [asdict(value) for value in result],
+            }, sort_keys=True))
         elif args.spectra_command == "status":
             print(context.json({
                 "target": args.target,
