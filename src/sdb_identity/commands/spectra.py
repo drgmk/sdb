@@ -58,6 +58,44 @@ def register_spectra_parser(
     add_actor_argument(import_)
     add_reason_argument(import_)
 
+    legacy = subcommands.add_parser(
+        "import-legacy",
+        help="preview or migrate legacy spectra tables and an asset tree",
+        description=(
+            "Read spectra, spectra_exclude, and SIMBAD identifiers from a "
+            "legacy MySQL SQL dump. Legacy coordinate IDs are reconciled "
+            "against current targets; shared AORs become one product with "
+            "all physical contributors. The default is a read-only preview."
+        ),
+    )
+    legacy.add_argument("sql_dump", help="legacy MySQL SQL dump")
+    legacy.add_argument(
+        "legacy_asset_root",
+        help="old spectra root containing cassis/irsstare and other assets",
+    )
+    legacy.add_argument(
+        "--apply", action="store_true",
+        help="copy ready assets and record audited products",
+    )
+    legacy.add_argument(
+        "--target-map",
+        help="optional CSV with legacy_sdbid,target columns",
+    )
+    legacy.add_argument(
+        "--match-radius", type=float, default=2.0, dest="match_radius_arcsec",
+        help="maximum local coordinate match in arcsec (default: 2)",
+    )
+    legacy.add_argument(
+        "--ambiguity-margin", type=float, default=0.35,
+        dest="ambiguity_margin_arcsec",
+        help="flag neighbours this close in match quality as ambiguous",
+    )
+    legacy.add_argument(
+        "--limit", type=int, help="process only the first N product groups",
+    )
+    add_actor_argument(legacy)
+    add_reason_argument(legacy)
+
     status = subcommands.add_parser(
         "status", help="show spectra relevant to a target",
     )
@@ -98,7 +136,10 @@ def run_spectra_command(context: CliContext) -> int:
 
     args = context.args
     root = context.config.asset_root()
-    if root is None and args.spectra_command == "import":
+    if root is None and (
+        args.spectra_command == "import"
+        or (args.spectra_command == "import-legacy" and args.apply)
+    ):
         print(
             "spectral commands require assets.root or SDB_ASSET_ROOT",
             file=sys.stderr,
@@ -156,6 +197,23 @@ def run_spectra_command(context: CliContext) -> int:
                 segments=inspection.segments,
             )
             print(context.json(asdict(result), sort_keys=True))
+        elif args.spectra_command == "import-legacy":
+            from ..spectra.legacy import import_legacy_spectra
+
+            result = import_legacy_spectra(
+                context.require_sessions(),
+                root if root is not None else Path.cwd(),
+                sql_dump=args.sql_dump,
+                legacy_asset_root=args.legacy_asset_root,
+                actor=args.actor,
+                reason=args.reason,
+                apply=args.apply,
+                match_radius_arcsec=args.match_radius_arcsec,
+                ambiguity_margin_arcsec=args.ambiguity_margin_arcsec,
+                target_map=args.target_map,
+                limit=args.limit,
+            )
+            print(context.json(result, sort_keys=True))
         elif args.spectra_command == "status":
             print(context.json({
                 "target": args.target,
