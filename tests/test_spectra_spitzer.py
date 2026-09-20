@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from sqlalchemy import func, select
 
@@ -10,11 +12,14 @@ from sdb_identity.models.spectra import (
     SpectrumRunObservation,
     SpectrumRunProduct,
 )
+from sdb_identity.cli import main
+from sdb_identity.samples.service import SampleService
 from sdb_identity.service import AddRequest, IdentityService
 from sdb_identity.spectra import SpectralService, inspect_spectral_asset
 from sdb_identity.spectra.readiness import spectral_readiness_by_target
 from sdb_identity.spectra.spitzer import (
     discover_spitzer_observations,
+    discover_spitzer_targets,
     index_spitzer_observation_log,
     read_spitzer_observation_log,
     search_spitzer_observations,
@@ -228,3 +233,87 @@ def test_spitzer_discovery_requires_an_index(session_factory):
 
     with pytest.raises(ValueError, match="index is empty"):
         discover_spitzer_observations(session_factory, target.sdbid)
+
+
+def test_spitzer_batch_discovery_reuses_index_and_retains_each_result(
+    session_factory, tmp_path,
+):
+    service = IdentityService(session_factory)
+    matched = service.add(AddRequest(ra_deg=15.0, dec_deg=-20.0))
+    unmatched = service.add(AddRequest(ra_deg=25.0, dec_deg=-30.0))
+    log = tmp_path / "spitzer_obslog.txt"
+    log.write_text(
+        HEADER + _line(
+            target="matched",
+            ra="01:00:00.00",
+            dec="-20:00:00.00",
+            aor=5362176,
+        ),
+        encoding="latin-1",
+    )
+    index_spitzer_observation_log(session_factory, log)
+
+    results = discover_spitzer_targets(
+        session_factory, [matched.sdbid, unmatched.sdbid, matched.sdbid],
+    )
+
+    assert [value.target for value in results] == [
+        matched.sdbid, unmatched.sdbid,
+    ]
+    assert [value.discovery.status for value in results] == [
+        "matched", "no_match",
+    ]
+    assert [value.discovery.candidate_count for value in results] == [1, 0]
+    with session_factory() as session:
+        assert session.scalar(select(func.count(SpectrumRun.id))) == 2
+        assert session.scalar(select(func.count(SpectrumRunObservation.id))) == 1
+
+
+def test_spitzer_discovery_cli_supports_sample_and_compact_all_output(
+    session_factory, db_path, tmp_path, capsys,
+):
+    service = IdentityService(session_factory)
+    matched = service.add(AddRequest(ra_deg=15.0, dec_deg=-20.0))
+    unmatched = service.add(AddRequest(ra_deg=25.0, dec_deg=-30.0))
+    samples = SampleService(session_factory)
+    samples.create("irs")
+    samples.add("irs", matched.sdbid, actor="test", reason="test sample")
+    log = tmp_path / "spitzer_obslog.txt"
+    log.write_text(
+        HEADER + _line(
+            target="matched",
+            ra="01:00:00.00",
+            dec="-20:00:00.00",
+            aor=5362176,
+        ),
+        encoding="latin-1",
+    )
+    index_spitzer_observation_log(session_factory, log)
+
+    assert main([
+        "--database", str(db_path), "spectra", "discover-spitzer",
+        "--sample", "irs",
+    ]) == 0
+    sample_result = json.loads(capsys.readouterr().out)
+    assert sample_result["selection"] == {"kind": "sample", "value": "irs"}
+    assert sample_result["selected_target_count"] == 1
+    assert sample_result["targets"][0]["target"] == matched.sdbid
+
+    assert main([
+        "--database", str(db_path), "spectra", "discover-spitzer", "--all",
+    ]) == 0
+    all_result = json.loads(capsys.readouterr().out)
+    assert all_result["selection"] == {"kind": "all", "value": None}
+    assert all_result["selected_target_count"] == 2
+    assert all_result["matched_target_count"] == 1
+    assert all_result["no_match_target_count"] == 1
+    assert "targets" not in all_result
+
+    assert main([
+        "--database", str(db_path), "spectra", "discover-spitzer", "--all",
+        "--details",
+    ]) == 0
+    detailed = json.loads(capsys.readouterr().out)
+    assert [value["target"] for value in detailed["targets"]] == sorted([
+        matched.sdbid, unmatched.sdbid,
+    ])

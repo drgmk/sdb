@@ -14,7 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..astrometry import angular_separation_arcsec, propagate_to_epoch
-from ..models.identity import AstrometricSolution
+from ..models.identity import AstrometricSolution, Target
 from ..models.spectra import (
     SpectralObservationIndex,
     SpectralProduct,
@@ -23,6 +23,7 @@ from ..models.spectra import (
     SpectrumRunProduct,
 )
 from ..providers import Astrometry
+from ..progress import NULL_PROGRESS, ProgressReporter
 from ..targets import resolve_target
 
 
@@ -96,6 +97,19 @@ class SpitzerDiscovery:
     candidate_count: int
     linked_product_count: int
     observations: tuple[SpitzerObservationMatch, ...]
+
+
+@dataclass(frozen=True)
+class SpitzerTargetDiscovery:
+    target: str
+    discovery: SpitzerDiscovery
+
+
+@dataclass(frozen=True)
+class _SpitzerIndexState:
+    release: str
+    first_epoch: float
+    last_epoch: float
 
 
 def read_spitzer_observation_log(path: str | Path) -> SpitzerLogRead:
@@ -226,60 +240,55 @@ def search_spitzer_observations(
         target = resolve_target(session, target_reference)
         if target is None:
             raise KeyError(f"target not found: {target_reference}")
-        solution = session.get(AstrometricSolution, target.canonical_astrometry_id)
-        if solution is None:
-            native = Astrometry(
-                target.ra2000_deg, target.dec2000_deg, 2000.0,
-                source="target",
-            )
-        else:
-            native = Astrometry(
-                solution.ra_deg,
-                solution.dec_deg,
-                solution.epoch,
-                solution.pm_ra_cosdec_masyr,
-                solution.pm_dec_masyr,
-                source=solution.source,
-                source_id=solution.source_id,
-            )
-        date_min, date_max = session.execute(select(
-            func.min(SpectralObservationIndex.observed_at),
-            func.max(SpectralObservationIndex.observed_at),
-        ).where(
-            SpectralObservationIndex.provider == "spitzer_irs_obslog",
-            SpectralObservationIndex.active.is_(True),
-        )).one()
-        if date_min is None or date_max is None:
+        index_state = _spitzer_index_state(session, required=False)
+        if index_state is None:
             return ()
-        epochs = (
-            float(Time(date_min, scale="utc").jyear),
-            float(Time(date_max, scale="utc").jyear),
+        return _search_spitzer_session(
+            session,
+            _target_astrometry(session, target),
+            index_state,
+            radius_arcsec,
         )
-        track_margin = max(
-            angular_separation_arcsec(
-                Astrometry(native.ra_deg, native.dec_deg, epoch),
-                propagate_to_epoch(native, epoch),
-                epoch=epoch,
-            )
-            for epoch in epochs
-        )
-        margin_deg = (track_margin + radius_arcsec) / 3600.0
-        cos_dec = max(abs(math.cos(math.radians(native.dec_deg))), 0.01)
-        ra_delta = func.abs(SpectralObservationIndex.ra_deg - native.ra_deg)
-        wrapped_ra_delta = func.min(ra_delta, 360.0 - ra_delta)
-        candidates = list(session.scalars(
-            select(SpectralObservationIndex).where(
-                SpectralObservationIndex.provider == "spitzer_irs_obslog",
-                SpectralObservationIndex.active.is_(True),
-                SpectralObservationIndex.dec_deg.between(
-                    native.dec_deg - margin_deg,
-                    native.dec_deg + margin_deg,
-                ),
-                wrapped_ra_delta <= margin_deg / cos_dec,
-            )
-        ))
 
-    matches = []
+
+def _search_spitzer_session(
+    session: Session,
+    native: Astrometry,
+    index_state: _SpitzerIndexState,
+    radius_arcsec: float,
+) -> tuple[SpitzerObservationMatch, ...]:
+    if native.proper_motion_available:
+        years = max(
+            abs(index_state.first_epoch - native.epoch),
+            abs(index_state.last_epoch - native.epoch),
+        )
+        # Proper-motion components are the tangent-plane angular rate. Their
+        # norm times elapsed years is a conservative spherical track bound;
+        # exact Astropy propagation is retained for the few spatial candidates.
+        track_margin = math.hypot(
+            native.pm_ra_cosdec_masyr or 0.0,
+            native.pm_dec_masyr or 0.0,
+        ) * years / 1000.0 * 1.001 + 1e-6
+    else:
+        track_margin = 0.0
+    margin_deg = (track_margin + radius_arcsec) / 3600.0
+    cos_dec = max(abs(math.cos(math.radians(native.dec_deg))), 0.01)
+    ra_delta = func.abs(SpectralObservationIndex.ra_deg - native.ra_deg)
+    wrapped_ra_delta = func.min(ra_delta, 360.0 - ra_delta)
+    candidates = list(session.scalars(
+        select(SpectralObservationIndex).where(
+            SpectralObservationIndex.provider == "spitzer_irs_obslog",
+            SpectralObservationIndex.release == index_state.release,
+            SpectralObservationIndex.active.is_(True),
+            SpectralObservationIndex.dec_deg.between(
+                native.dec_deg - margin_deg,
+                native.dec_deg + margin_deg,
+            ),
+            wrapped_ra_delta <= margin_deg / cos_dec,
+        )
+    ))
+
+    matches: list[SpitzerObservationMatch] = []
     for row in candidates:
         if row.observed_at is None:
             epoch = 2006.5
@@ -323,82 +332,210 @@ def discover_spitzer_observations(
     radius_arcsec: float = 6.0,
 ) -> SpitzerDiscovery:
     """Persist one motion-aware local observation search and its encounters."""
-    matches = search_spitzer_observations(
-        session_factory, target_reference, radius_arcsec=radius_arcsec,
-    )
-    now = datetime.now(timezone.utc)
+    if radius_arcsec <= 0:
+        raise ValueError("Spitzer search radius must be positive")
     with session_factory.begin() as session:
         target = resolve_target(session, target_reference)
         if target is None:
             raise KeyError(f"target not found: {target_reference}")
-        releases = set(session.scalars(select(
-            SpectralObservationIndex.release,
-        ).where(
-            SpectralObservationIndex.provider == "spitzer_irs_obslog",
-            SpectralObservationIndex.active.is_(True),
-        ).distinct()))
-        if not releases:
-            raise ValueError(
-                "Spitzer observation index is empty; run spectra "
-                "index-spitzer first"
+        index_state = _spitzer_index_state(session, required=True)
+        assert index_state is not None
+        matches = _search_spitzer_session(
+            session,
+            _target_astrometry(session, target),
+            index_state,
+            radius_arcsec,
+        )
+        return _persist_spitzer_discovery(
+            session, target, matches, index_state, radius_arcsec,
+        )
+
+
+def discover_spitzer_targets(
+    session_factory: sessionmaker[Session],
+    target_sdbids: tuple[str, ...] | list[str],
+    *,
+    radius_arcsec: float = 6.0,
+    reporter: ProgressReporter = NULL_PROGRESS,
+) -> tuple[SpitzerTargetDiscovery, ...]:
+    """Retain Spitzer searches for a target selection in one transaction."""
+    if radius_arcsec <= 0:
+        raise ValueError("Spitzer search radius must be positive")
+    references = tuple(dict.fromkeys(target_sdbids))
+    if not references:
+        return ()
+    with session_factory.begin() as session:
+        index_state = _spitzer_index_state(session, required=True)
+        assert index_state is not None
+        rows = list(session.scalars(select(Target).where(
+            Target.sdbid.in_(references),
+        )))
+        by_sdbid = {row.sdbid: row for row in rows}
+        missing = [value for value in references if value not in by_sdbid]
+        if missing:
+            raise KeyError(f"target not found: {missing[0]}")
+        solution_ids = {
+            row.canonical_astrometry_id for row in rows
+            if row.canonical_astrometry_id is not None
+        }
+        solutions = {
+            row.id: row for row in session.scalars(
+                select(AstrometricSolution).where(
+                    AstrometricSolution.id.in_(solution_ids),
+                )
             )
-        if len(releases) != 1:
-            raise ValueError(
-                "Spitzer observation index has multiple active releases"
+        } if solution_ids else {}
+        session.execute(update(SpectrumRun).where(
+            SpectrumRun.target_id.in_([row.id for row in rows]),
+            SpectrumRun.provider == "spitzer_irs_obslog",
+            SpectrumRun.is_current.is_(True),
+        ).values(is_current=False))
+        results = []
+        for sdbid in reporter.iter(
+            references,
+            desc="Spitzer discovery",
+            total=len(references),
+            unit="target",
+        ):
+            target = by_sdbid[sdbid]
+            native = _target_astrometry(
+                session, target, solutions.get(target.canonical_astrometry_id),
             )
-        release = releases.pop()
+            matches = _search_spitzer_session(
+                session, native, index_state, radius_arcsec,
+            )
+            results.append(SpitzerTargetDiscovery(
+                target=sdbid,
+                discovery=_persist_spitzer_discovery(
+                    session,
+                    target,
+                    matches,
+                    index_state,
+                    radius_arcsec,
+                    deactivate_current=False,
+                ),
+            ))
+        return tuple(results)
+
+
+def _persist_spitzer_discovery(
+    session: Session,
+    target: Target,
+    matches: tuple[SpitzerObservationMatch, ...],
+    index_state: _SpitzerIndexState,
+    radius_arcsec: float,
+    *,
+    deactivate_current: bool = True,
+) -> SpitzerDiscovery:
+    if deactivate_current:
         session.execute(update(SpectrumRun).where(
             SpectrumRun.target_id == target.id,
             SpectrumRun.provider == "spitzer_irs_obslog",
             SpectrumRun.is_current.is_(True),
         ).values(is_current=False))
-        run = SpectrumRun(
-            target_id=target.id,
-            provider="spitzer_irs_obslog",
-            release=release,
-            status="matched" if matches else "no_match",
-            is_current=True,
-            query_ra_deg=target.ra2000_deg,
-            query_dec_deg=target.dec2000_deg,
-            query_epoch=2000.0,
-            query_radius_arcsec=radius_arcsec,
-            product_count=0,
-            request_json=json.dumps({
-                "algorithm": "motion_aware_observation_epoch",
-                "index_provider": "spitzer_irs_obslog",
-                "index_release": release,
-            }, sort_keys=True),
-            completed_at=now,
-        )
-        session.add(run)
-        session.flush()
-        for match in matches:
-            session.add(SpectrumRunObservation(
-                run_id=run.id,
-                observation_index_id=match.observation_index_id,
-                separation_arcsec=match.separation_arcsec,
-                payload_json=json.dumps(asdict(match), sort_keys=True),
-            ))
-        session.flush()
-        observation_keys = {str(match.aor_key) for match in matches}
-        products = list(session.scalars(select(SpectralProduct).where(
-            SpectralProduct.provider == "cassis_irs",
-            or_(
-                SpectralProduct.observation_id.in_(observation_keys),
-                SpectralProduct.source_id.in_(observation_keys),
-            ),
-        ))) if observation_keys else []
-        for product in products:
-            link_cassis_product_to_spitzer_runs(session, product)
-        run.product_count = _run_product_count(session, run.id)
-        result = SpitzerDiscovery(
+    run = SpectrumRun(
+        target_id=target.id,
+        provider="spitzer_irs_obslog",
+        release=index_state.release,
+        status="matched" if matches else "no_match",
+        is_current=True,
+        query_ra_deg=target.ra2000_deg,
+        query_dec_deg=target.dec2000_deg,
+        query_epoch=2000.0,
+        query_radius_arcsec=radius_arcsec,
+        product_count=0,
+        request_json=json.dumps({
+            "algorithm": "motion_aware_observation_epoch",
+            "index_provider": "spitzer_irs_obslog",
+            "index_release": index_state.release,
+        }, sort_keys=True),
+        completed_at=datetime.now(timezone.utc),
+    )
+    session.add(run)
+    session.flush()
+    for match in matches:
+        session.add(SpectrumRunObservation(
             run_id=run.id,
-            status=run.status,
-            candidate_count=len(matches),
-            linked_product_count=run.product_count,
-            observations=matches,
+            observation_index_id=match.observation_index_id,
+            separation_arcsec=match.separation_arcsec,
+            payload_json=json.dumps(asdict(match), sort_keys=True),
+        ))
+    session.flush()
+    observation_keys = {str(match.aor_key) for match in matches}
+    products = list(session.scalars(select(SpectralProduct).where(
+        SpectralProduct.provider == "cassis_irs",
+        or_(
+            SpectralProduct.observation_id.in_(observation_keys),
+            SpectralProduct.source_id.in_(observation_keys),
+        ),
+    ))) if observation_keys else []
+    for product in products:
+        link_cassis_product_to_spitzer_runs(session, product)
+    if products:
+        run.product_count = _run_product_count(session, run.id)
+    return SpitzerDiscovery(
+        run_id=run.id,
+        status=run.status,
+        candidate_count=len(matches),
+        linked_product_count=run.product_count,
+        observations=matches,
+    )
+
+
+def _spitzer_index_state(
+    session: Session,
+    *,
+    required: bool,
+) -> _SpitzerIndexState | None:
+    rows = session.execute(select(
+        SpectralObservationIndex.release,
+        func.min(SpectralObservationIndex.observed_at),
+        func.max(SpectralObservationIndex.observed_at),
+    ).where(
+        SpectralObservationIndex.provider == "spitzer_irs_obslog",
+        SpectralObservationIndex.active.is_(True),
+    ).group_by(SpectralObservationIndex.release)).all()
+    if not rows:
+        if required:
+            raise ValueError(
+                "Spitzer observation index is empty; run spectra "
+                "index-spitzer first"
+            )
+        return None
+    if len(rows) != 1:
+        raise ValueError("Spitzer observation index has multiple active releases")
+    release, date_min, date_max = rows[0]
+    if date_min is None or date_max is None:
+        if required:
+            raise ValueError("Spitzer observation index has no observation dates")
+        return None
+    return _SpitzerIndexState(
+        release,
+        float(Time(date_min, scale="utc").jyear),
+        float(Time(date_max, scale="utc").jyear),
+    )
+
+
+def _target_astrometry(
+    session: Session,
+    target: Target,
+    solution: AstrometricSolution | None = None,
+) -> Astrometry:
+    if solution is None and target.canonical_astrometry_id is not None:
+        solution = session.get(AstrometricSolution, target.canonical_astrometry_id)
+    if solution is None:
+        return Astrometry(
+            target.ra2000_deg, target.dec2000_deg, 2000.0, source="target",
         )
-    return result
+    return Astrometry(
+        solution.ra_deg,
+        solution.dec_deg,
+        solution.epoch,
+        solution.pm_ra_cosdec_masyr,
+        solution.pm_dec_masyr,
+        source=solution.source,
+        source_id=solution.source_id,
+    )
 
 
 def link_cassis_product_to_spitzer_runs(

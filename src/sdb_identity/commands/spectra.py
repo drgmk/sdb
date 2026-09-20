@@ -131,18 +131,28 @@ def register_spectra_parser(
 
     discover_spitzer = subcommands.add_parser(
         "discover-spitzer",
-        help="retain a local IRS observation search for one target",
+        help="retain local IRS observation searches for selected targets",
         description=(
             "Runs the same motion-aware local search as search-spitzer, then "
             "stores the query and candidate encounters. Existing CASSIS "
             "products with the same AOR are linked automatically; candidates "
-            "without assets remain observations rather than fit products."
+            "without assets remain observations rather than fit products. "
+            "Choose exactly one of TARGET, --sample, or --all. Batch output "
+            "is summarized unless --details is supplied."
         ),
     )
-    discover_spitzer.add_argument("target")
+    discover_spitzer.add_argument("target", nargs="?")
+    discover_spitzer.add_argument("--sample")
+    discover_spitzer.add_argument(
+        "--all", action="store_true", dest="discover_all",
+    )
     discover_spitzer.add_argument(
         "--radius", type=float, default=6.0,
         help="match radius in arcsec (default: 6)",
+    )
+    discover_spitzer.add_argument(
+        "--details", action="store_true",
+        help="include every target and candidate observation in JSON output",
     )
 
     status = subcommands.add_parser(
@@ -290,14 +300,46 @@ def run_spectra_command(context: CliContext) -> int:
                 "observations": [asdict(value) for value in result],
             }, sort_keys=True))
         elif args.spectra_command == "discover-spitzer":
-            from ..spectra.spitzer import discover_spitzer_observations
+            from ..selection import resolve_target_selection
+            from ..spectra.spitzer import discover_spitzer_targets
 
-            result = discover_spitzer_observations(
+            selection = resolve_target_selection(
                 context.require_sessions(),
-                args.target,
-                radius_arcsec=args.radius,
+                target_reference=args.target,
+                sample=args.sample,
+                all_targets=args.discover_all,
             )
-            print(context.json(asdict(result), sort_keys=True))
+            results = discover_spitzer_targets(
+                context.require_sessions(),
+                selection.sdbids,
+                radius_arcsec=args.radius,
+                reporter=context.reporter,
+            )
+            matched = sum(
+                value.discovery.status == "matched" for value in results
+            )
+            output = {
+                "selection": {
+                    "kind": selection.kind,
+                    "value": selection.value,
+                },
+                "radius_arcsec": args.radius,
+                "selected_target_count": len(results),
+                "matched_target_count": matched,
+                "no_match_target_count": len(results) - matched,
+                "candidate_count": sum(
+                    value.discovery.candidate_count for value in results
+                ),
+                "linked_product_count": sum(
+                    value.discovery.linked_product_count for value in results
+                ),
+            }
+            if args.details or len(results) == 1:
+                output["targets"] = [{
+                    "target": value.target,
+                    **asdict(value.discovery),
+                } for value in results]
+            print(context.json(output, sort_keys=True))
         elif args.spectra_command == "status":
             from ..spectra.spitzer import spitzer_discovery_status
 
