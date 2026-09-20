@@ -5,17 +5,23 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from astropy.time import Time
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..astrometry import angular_separation_arcsec, propagate_to_epoch
 from ..models.identity import AstrometricSolution
-from ..models.spectra import SpectralObservationIndex
+from ..models.spectra import (
+    SpectralObservationIndex,
+    SpectralProduct,
+    SpectrumRun,
+    SpectrumRunObservation,
+    SpectrumRunProduct,
+)
 from ..providers import Astrometry
 from ..targets import resolve_target
 
@@ -68,6 +74,8 @@ class SpitzerIndexSummary:
 
 @dataclass(frozen=True)
 class SpitzerObservationMatch:
+    observation_index_id: int
+    release: str
     aor_key: int
     target_name: str
     separation_arcsec: float
@@ -79,6 +87,15 @@ class SpitzerObservationMatch:
     program_id: int | None
     aor_label: str | None
     archive_url: str
+
+
+@dataclass(frozen=True)
+class SpitzerDiscovery:
+    run_id: int
+    status: str
+    candidate_count: int
+    linked_product_count: int
+    observations: tuple[SpitzerObservationMatch, ...]
 
 
 def read_spitzer_observation_log(path: str | Path) -> SpitzerLogRead:
@@ -278,6 +295,8 @@ def search_spitzer_observations(
             continue
         metadata = json.loads(row.metadata_json or "{}")
         matches.append(SpitzerObservationMatch(
+            observation_index_id=row.id,
+            release=row.release,
             aor_key=int(row.observation_key),
             target_name=row.target_name or row.observation_key,
             separation_arcsec=separation,
@@ -295,6 +314,213 @@ def search_spitzer_observations(
     return tuple(sorted(
         matches, key=lambda value: (value.separation_arcsec, value.aor_key),
     ))
+
+
+def discover_spitzer_observations(
+    session_factory: sessionmaker[Session],
+    target_reference: str | int,
+    *,
+    radius_arcsec: float = 6.0,
+) -> SpitzerDiscovery:
+    """Persist one motion-aware local observation search and its encounters."""
+    matches = search_spitzer_observations(
+        session_factory, target_reference, radius_arcsec=radius_arcsec,
+    )
+    now = datetime.now(timezone.utc)
+    with session_factory.begin() as session:
+        target = resolve_target(session, target_reference)
+        if target is None:
+            raise KeyError(f"target not found: {target_reference}")
+        releases = set(session.scalars(select(
+            SpectralObservationIndex.release,
+        ).where(
+            SpectralObservationIndex.provider == "spitzer_irs_obslog",
+            SpectralObservationIndex.active.is_(True),
+        ).distinct()))
+        if not releases:
+            raise ValueError(
+                "Spitzer observation index is empty; run spectra "
+                "index-spitzer first"
+            )
+        if len(releases) != 1:
+            raise ValueError(
+                "Spitzer observation index has multiple active releases"
+            )
+        release = releases.pop()
+        session.execute(update(SpectrumRun).where(
+            SpectrumRun.target_id == target.id,
+            SpectrumRun.provider == "spitzer_irs_obslog",
+            SpectrumRun.is_current.is_(True),
+        ).values(is_current=False))
+        run = SpectrumRun(
+            target_id=target.id,
+            provider="spitzer_irs_obslog",
+            release=release,
+            status="matched" if matches else "no_match",
+            is_current=True,
+            query_ra_deg=target.ra2000_deg,
+            query_dec_deg=target.dec2000_deg,
+            query_epoch=2000.0,
+            query_radius_arcsec=radius_arcsec,
+            product_count=0,
+            request_json=json.dumps({
+                "algorithm": "motion_aware_observation_epoch",
+                "index_provider": "spitzer_irs_obslog",
+                "index_release": release,
+            }, sort_keys=True),
+            completed_at=now,
+        )
+        session.add(run)
+        session.flush()
+        for match in matches:
+            session.add(SpectrumRunObservation(
+                run_id=run.id,
+                observation_index_id=match.observation_index_id,
+                separation_arcsec=match.separation_arcsec,
+                payload_json=json.dumps(asdict(match), sort_keys=True),
+            ))
+        session.flush()
+        observation_keys = {str(match.aor_key) for match in matches}
+        products = list(session.scalars(select(SpectralProduct).where(
+            SpectralProduct.provider == "cassis_irs",
+            or_(
+                SpectralProduct.observation_id.in_(observation_keys),
+                SpectralProduct.source_id.in_(observation_keys),
+            ),
+        ))) if observation_keys else []
+        for product in products:
+            link_cassis_product_to_spitzer_runs(session, product)
+        run.product_count = _run_product_count(session, run.id)
+        result = SpitzerDiscovery(
+            run_id=run.id,
+            status=run.status,
+            candidate_count=len(matches),
+            linked_product_count=run.product_count,
+            observations=matches,
+        )
+    return result
+
+
+def link_cassis_product_to_spitzer_runs(
+    session: Session,
+    product: SpectralProduct,
+) -> int:
+    """Link a real CASSIS product to every run that encountered its AOR."""
+    if product.provider != "cassis_irs":
+        return 0
+    observation_key = str(product.observation_id or product.source_id or "").strip()
+    if not observation_key:
+        return 0
+    observation_ids = set(session.scalars(select(
+        SpectralObservationIndex.id,
+    ).where(
+        SpectralObservationIndex.provider == "spitzer_irs_obslog",
+        SpectralObservationIndex.observation_key == observation_key,
+    )))
+    if not observation_ids:
+        return 0
+    encounters = list(session.scalars(select(SpectrumRunObservation).where(
+        SpectrumRunObservation.observation_index_id.in_(observation_ids),
+    )))
+    linked = 0
+    for encounter in encounters:
+        existing = session.scalar(select(SpectrumRunProduct.id).where(
+            SpectrumRunProduct.run_id == encounter.run_id,
+            SpectrumRunProduct.product_id == product.id,
+        ))
+        if existing is not None:
+            continue
+        session.add(SpectrumRunProduct(
+            run_id=encounter.run_id,
+            product_id=product.id,
+            separation_arcsec=encounter.separation_arcsec,
+            score=None,
+            payload_json=json.dumps({
+                "link_method": "spitzer_aor_key",
+                "observation_index_id": encounter.observation_index_id,
+                "observation_key": observation_key,
+            }, sort_keys=True),
+        ))
+        linked += 1
+    if linked:
+        session.flush()
+        for run_id in {encounter.run_id for encounter in encounters}:
+            run = session.get(SpectrumRun, run_id)
+            if run is not None:
+                run.product_count = _run_product_count(session, run_id)
+    return linked
+
+
+def spitzer_discovery_status(
+    session_factory: sessionmaker[Session],
+    target_reference: str | int,
+) -> dict[str, object] | None:
+    """Return the current retained Spitzer observation search for one target."""
+    with session_factory() as session:
+        target = resolve_target(session, target_reference)
+        if target is None:
+            raise KeyError(f"target not found: {target_reference}")
+        run = session.scalar(select(SpectrumRun).where(
+            SpectrumRun.target_id == target.id,
+            SpectrumRun.provider == "spitzer_irs_obslog",
+            SpectrumRun.is_current.is_(True),
+        ).order_by(SpectrumRun.id.desc()).limit(1))
+        if run is None:
+            return None
+        linked_by_key: dict[str, list[int]] = {}
+        for product_id, observation_id, source_id in session.execute(
+            select(
+                SpectralProduct.id,
+                SpectralProduct.observation_id,
+                SpectralProduct.source_id,
+            )
+            .join(
+                SpectrumRunProduct,
+                SpectrumRunProduct.product_id == SpectralProduct.id,
+            )
+            .where(SpectrumRunProduct.run_id == run.id)
+        ):
+            key = str(observation_id or source_id)
+            linked_by_key.setdefault(key, []).append(product_id)
+        observations = []
+        for encounter, observation in session.execute(
+            select(SpectrumRunObservation, SpectralObservationIndex)
+            .join(
+                SpectralObservationIndex,
+                SpectralObservationIndex.id
+                == SpectrumRunObservation.observation_index_id,
+            )
+            .where(SpectrumRunObservation.run_id == run.id)
+            .order_by(
+                SpectrumRunObservation.separation_arcsec,
+                SpectralObservationIndex.observation_key,
+            )
+        ):
+            payload = json.loads(encounter.payload_json or "{}")
+            payload["product_ids"] = sorted(
+                linked_by_key.get(observation.observation_key, [])
+            )
+            observations.append(payload)
+        return {
+            "run_id": run.id,
+            "provider": run.provider,
+            "release": run.release,
+            "status": run.status,
+            "radius_arcsec": run.query_radius_arcsec,
+            "candidate_count": len(observations),
+            "product_count": run.product_count,
+            "completed_at": (
+                None if run.completed_at is None
+                else run.completed_at.isoformat()
+            ),
+            "observations": observations,
+        }
+
+
+def _run_product_count(session: Session, run_id: int) -> int:
+    return int(session.scalar(select(func.count(SpectrumRunProduct.id)).where(
+        SpectrumRunProduct.run_id == run_id,
+    )) or 0)
 
 
 def _right_ascension_deg(value: str) -> float:

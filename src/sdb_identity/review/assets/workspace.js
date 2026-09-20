@@ -746,15 +746,40 @@ function spectralRange(segment){
   if(lo==null||hi==null)return '';
   return `${Number(lo).toFixed(2)}–${Number(hi).toFixed(2)} μm`;
 }
+function renderSpectralDiscovery(discovery){
+  const container=document.getElementById('spectra-discovery-list');
+  if(!discovery){
+    container.innerHTML='';
+    return;
+  }
+  if(!discovery.observations.length){
+    container.innerHTML=`<section class="spectra-discovery"><strong>Spitzer observation search</strong><p class="muted">No IRS staring observations within ${Number(discovery.radius_arcsec).toFixed(1)}″ (${escapeHtml(discovery.release)}).</p></section>`;
+    return;
+  }
+  const rows=discovery.observations.map(observation=>{
+    const linked=observation.product_ids.length
+      ? `product ${observation.product_ids.map(value=>`#${Number(value)}`).join(', ')}`
+      : '<span class="muted">asset not imported</span>';
+    const target=observation.archive_url
+      ? `<a href="${escapeHtml(observation.archive_url)}" target="_blank" rel="noopener">${escapeHtml(observation.target_name)}</a>`
+      : escapeHtml(observation.target_name);
+    return `<tr><td>${target}</td><td><code>${Number(observation.aor_key)}</code></td><td>${Number(observation.separation_arcsec).toFixed(2)}″</td><td>${escapeHtml(String(observation.observed_at||'').slice(0,10))}</td><td>${linked}</td></tr>`;
+  }).join('');
+  container.innerHTML=`<section class="spectra-discovery"><strong>Spitzer observation candidates</strong> <span class="muted">${escapeHtml(discovery.release)} · ${Number(discovery.radius_arcsec).toFixed(1)}″ search</span><table><thead><tr><th>archive target</th><th>AOR</th><th>d</th><th>observed</th><th>CASSIS product</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+}
 function renderSpectralProducts(value){
   const list=document.getElementById('spectra-products-list');
   const status=document.getElementById('spectra-status');
+  renderSpectralDiscovery(value.spitzer_discovery);
+  const candidateCount=value.spitzer_discovery?.candidate_count||0;
   if(!value.products.length){
-    status.textContent='No spectral products are associated with this target.';
+    status.textContent=candidateCount
+      ? `${candidateCount} candidate observation(s); no spectral assets imported.`
+      : 'No spectral products are associated with this target.';
     list.innerHTML='';
     return;
   }
-  status.textContent=`${value.products.length} spectral product(s).`;
+  status.textContent=`${value.products.length} spectral product(s)${candidateCount?` · ${candidateCount} candidate observation(s)`:''}.`;
   list.innerHTML=value.products.map(product=>{
     const targetOptions=window.SDB_FIT_TARGETS.map(target=>
       `<option value="${escapeHtml(target.sdbid)}" ${target.sdbid===product.observation_target?'selected':''}>${escapeHtml(target.label)}</option>`
@@ -806,6 +831,23 @@ async function loadSpectralProducts(){
 document.getElementById('spectra-products').addEventListener('click',()=>{
   if(!spectraDialog.open)spectraDialog.showModal();
   if(!spectraLoaded)loadSpectralProducts();
+});
+document.getElementById('discover-spitzer-spectrum').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  const status=document.getElementById('spectra-status');
+  button.disabled=true;
+  status.textContent='Searching the local Spitzer observation index…';
+  try{
+    await request('/api/spectra/discover-spitzer',{
+      target:window.SDB_TARGET,
+      radius_arcsec:6,
+    });
+    await loadSpectralProducts();
+  }catch(error){
+    renderRequestError(status,error);
+  }finally{
+    button.disabled=false;
+  }
 });
 async function previewSpectralDecision(payload){
   const output=document.getElementById('spectra-preview');

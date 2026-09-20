@@ -3,13 +3,24 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import func, select
 
-from sdb_identity.models.spectra import SpectralObservationIndex
+from sdb_identity.models.spectra import (
+    SpectralObservationIndex,
+    SpectralProduct,
+    SpectrumRun,
+    SpectrumRunObservation,
+    SpectrumRunProduct,
+)
 from sdb_identity.service import AddRequest, IdentityService
+from sdb_identity.spectra import SpectralService, inspect_spectral_asset
+from sdb_identity.spectra.readiness import spectral_readiness_by_target
 from sdb_identity.spectra.spitzer import (
+    discover_spitzer_observations,
     index_spitzer_observation_log,
     read_spitzer_observation_log,
     search_spitzer_observations,
+    spitzer_discovery_status,
 )
+from tests.test_spectra_legacy import _cassis_asset
 
 
 HEADER = """Spitzer Space Telescope
@@ -127,3 +138,93 @@ def test_spitzer_lookup_propagates_target_to_observation_epoch(
     assert matches[0].aor_key == 1234567
     assert matches[0].separation_arcsec < 0.02
     assert "aorKey=1234567" in matches[0].archive_url
+
+
+def test_spitzer_discovery_retains_candidates_and_links_real_products(
+    session_factory, tmp_path,
+):
+    target = IdentityService(session_factory).add(AddRequest(
+        ra_deg=15.0, dec_deg=-20.0,
+    ))
+    log = tmp_path / "spitzer_obslog.txt"
+    log.write_text(
+        HEADER + _line(
+            target="HD_123",
+            ra="01:00:00.00",
+            dec="-20:00:00.00",
+            aor=5362176,
+        ),
+        encoding="latin-1",
+    )
+    index_spitzer_observation_log(session_factory, log)
+
+    discovery = discover_spitzer_observations(
+        session_factory, target.sdbid,
+    )
+
+    assert discovery.status == "matched"
+    assert discovery.candidate_count == 1
+    assert discovery.linked_product_count == 0
+    current = spitzer_discovery_status(session_factory, target.sdbid)
+    assert current is not None
+    assert current["observations"][0]["product_ids"] == []
+    assert spectral_readiness_by_target(
+        session_factory, {target.target_id},
+    ) == {}
+    with session_factory() as session:
+        assert session.scalar(select(func.count(SpectrumRun.id))) == 1
+        assert session.scalar(
+            select(func.count(SpectrumRunObservation.id))
+        ) == 1
+        assert session.scalar(select(func.count(SpectralProduct.id))) == 0
+
+    _, cassis = _cassis_asset(tmp_path)
+    inspection = inspect_spectral_asset(cassis, "cassis-irs")
+    imported = SpectralService(
+        session_factory, tmp_path / "assets",
+    ).import_file(
+        cassis,
+        provider=inspection.provider,
+        release=inspection.release,
+        product_key=inspection.product_key,
+        source_id=inspection.source_id,
+        format="cassis-irs",
+        observation_target=target.sdbid,
+        contributors=[target.sdbid],
+        actor="test",
+        instrument=inspection.instrument,
+        mode=inspection.mode,
+        observation_id=inspection.observation_id,
+        target_name=inspection.target_name,
+        ra_deg=inspection.ra_deg,
+        dec_deg=inspection.dec_deg,
+        observed_at=inspection.observed_at,
+        metadata=inspection.metadata,
+        segments=inspection.segments,
+    )
+
+    linked = spitzer_discovery_status(session_factory, target.sdbid)
+    assert linked is not None
+    assert linked["product_count"] == 1
+    assert linked["observations"][0]["product_ids"] == [imported.product_id]
+    with session_factory() as session:
+        assert session.scalar(select(func.count(SpectrumRunProduct.id))) == 1
+
+    repeated = discover_spitzer_observations(
+        session_factory, target.sdbid,
+    )
+    assert repeated.run_id != discovery.run_id
+    assert repeated.linked_product_count == 1
+    with session_factory() as session:
+        runs = list(session.scalars(select(SpectrumRun).order_by(SpectrumRun.id)))
+        assert [row.is_current for row in runs] == [False, True]
+        assert session.scalar(select(func.count(SpectrumRunProduct.id))) == 2
+
+
+def test_spitzer_discovery_requires_an_index(session_factory):
+    target = IdentityService(session_factory).add(AddRequest(
+        ra_deg=15.0, dec_deg=-20.0,
+    ))
+
+    with pytest.raises(ValueError, match="index is empty"):
+        discover_spitzer_observations(session_factory, target.sdbid)

@@ -252,6 +252,10 @@ class SpectralService:
                 method="import",
             )
             session.flush()
+            if product.provider == "cassis_irs":
+                from .spitzer import link_cassis_product_to_spitzer_runs
+
+                link_cassis_product_to_spitzer_runs(session, product)
             for target in {observation, *contributor_targets}:
                 mark_export_dirty(
                     session,

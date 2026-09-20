@@ -72,6 +72,27 @@ class SpectrumRun(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SpectrumRunObservation(Base):
+    """Immutable encounter of an indexed observation in a target search."""
+
+    __tablename__ = "spectrum_run_observations"
+    __table_args__ = (UniqueConstraint("run_id", "observation_index_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("spectrum_runs.id"), nullable=False, index=True,
+    )
+    observation_index_id: Mapped[int] = mapped_column(
+        ForeignKey("spectral_observation_index.id"),
+        nullable=False,
+        index=True,
+    )
+    separation_arcsec: Mapped[float] = mapped_column(Float, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False,
+    )
+
+
 class SpectralProduct(Base):
     """A canonical provider-native reduced spectral product."""
 

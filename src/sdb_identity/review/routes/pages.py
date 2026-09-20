@@ -174,11 +174,16 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
     @app.get("/api/target/{sdbid}/spectra")
     def target_spectra_api(sdbid: str):
         try:
+            from ...spectra import spitzer_discovery_status
+
             return {
                 "target": sdbid,
                 "products": SpectralService(
                     context.session_factory, ".",
                 ).status(sdbid),
+                "spitzer_discovery": spitzer_discovery_status(
+                    context.session_factory, sdbid,
+                ),
             }
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error

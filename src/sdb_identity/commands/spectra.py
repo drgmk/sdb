@@ -129,6 +129,22 @@ def register_spectra_parser(
         help="match radius in arcsec (default: 6)",
     )
 
+    discover_spitzer = subcommands.add_parser(
+        "discover-spitzer",
+        help="retain a local IRS observation search for one target",
+        description=(
+            "Runs the same motion-aware local search as search-spitzer, then "
+            "stores the query and candidate encounters. Existing CASSIS "
+            "products with the same AOR are linked automatically; candidates "
+            "without assets remain observations rather than fit products."
+        ),
+    )
+    discover_spitzer.add_argument("target")
+    discover_spitzer.add_argument(
+        "--radius", type=float, default=6.0,
+        help="match radius in arcsec (default: 6)",
+    )
+
     status = subcommands.add_parser(
         "status", help="show spectra relevant to a target",
     )
@@ -273,10 +289,24 @@ def run_spectra_command(context: CliContext) -> int:
                 "radius_arcsec": args.radius,
                 "observations": [asdict(value) for value in result],
             }, sort_keys=True))
+        elif args.spectra_command == "discover-spitzer":
+            from ..spectra.spitzer import discover_spitzer_observations
+
+            result = discover_spitzer_observations(
+                context.require_sessions(),
+                args.target,
+                radius_arcsec=args.radius,
+            )
+            print(context.json(asdict(result), sort_keys=True))
         elif args.spectra_command == "status":
+            from ..spectra.spitzer import spitzer_discovery_status
+
             print(context.json({
                 "target": args.target,
                 "products": service.status(args.target),
+                "spitzer_discovery": spitzer_discovery_status(
+                    context.require_sessions(), args.target,
+                ),
             }, sort_keys=True))
         elif args.spectra_command == "assign":
             service.assign_product(

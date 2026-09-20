@@ -33,12 +33,17 @@ from sdb_identity.identifiers import normalize_identifier
 from sdb_identity.service import AddRequest, IdentityService
 from sdb_identity.spectra import SpectralService
 from sdb_identity.models.spectra import SpectralAsset
+from sdb_identity.spectra.spitzer import (
+    discover_spitzer_observations,
+    index_spitzer_observation_log,
+)
 from sdb_identity.update import UpdateItem, UpdateSummary
 from tests.fakes import FakeSimbad, astrometry, simbad_result
 from tests.test_review_actions import _wise_measurements
 from tests.test_catalog import FakeCatalog, candidate
 from tests.test_system_expansion import _root_with_metadata
 from tests.test_system_photometry_foundation import _configured_system
+from tests.test_spectra_spitzer import HEADER as SPITZER_HEADER, _line as spitzer_line
 
 
 def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
@@ -108,6 +113,47 @@ def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
     sky = client.get(f"/target/{target.sdbid}/sky")
     assert sky.status_code == 200
     assert "spectrum one" in sky.text
+
+
+def test_review_ui_lists_retained_spitzer_candidates_without_fake_products(
+    session_factory, tmp_path,
+):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=15, dec_deg=-20)
+    )
+    log = tmp_path / "spitzer_obslog.txt"
+    log.write_text(
+        SPITZER_HEADER + spitzer_line(
+            target="HD_123",
+            ra="01:00:00.00",
+            dec="-20:00:00.00",
+            aor=5362176,
+        ),
+        encoding="latin-1",
+    )
+    index_spitzer_observation_log(session_factory, log)
+    discover_spitzer_observations(session_factory, target.sdbid)
+    client = TestClient(create_review_app(session_factory, all_targets=True))
+
+    page = client.get(f"/target/{target.sdbid}")
+    assert page.status_code == 200
+    assert ">Spectra 0 · 1 candidate</button>" in page.text
+    assert "Spitzer observation candidates" in page.text
+
+    payload = client.get(f"/api/target/{target.sdbid}/spectra").json()
+    assert payload["products"] == []
+    assert payload["spitzer_discovery"]["candidate_count"] == 1
+    observation = payload["spitzer_discovery"]["observations"][0]
+    assert observation["aor_key"] == 5362176
+    assert observation["product_ids"] == []
+
+    refreshed = client.post("/api/spectra/discover-spitzer", json={
+        "target": target.sdbid,
+        "radius_arcsec": 6,
+    })
+    assert refreshed.status_code == 200
+    assert refreshed.json()["candidate_count"] == 1
+    assert refreshed.json()["run_id"] != payload["spitzer_discovery"]["run_id"]
 
 
 def test_review_ui_flags_included_spectrum_without_asset(

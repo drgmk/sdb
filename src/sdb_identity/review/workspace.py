@@ -13,7 +13,7 @@ from ..fitting_groups import fitting_group_report
 from ..hierarchy.system_context import HierarchySystemContextService
 from ..identity_duplicates import target_duplicate_reviews
 from ..targets import resolve_target
-from ..spectra import SpectralService
+from ..spectra import SpectralService, spitzer_discovery_status
 from ..spectra.readiness import spectral_readiness_by_target
 from ..models.catalogs import IrasSourceFamily, RawCatalogRow
 from .dashboard import review_dashboard_report
@@ -35,6 +35,7 @@ class TargetWorkspace:
     nearby_import_available: bool
     possible_duplicates: tuple[dict[str, object], ...]
     spectral_product_count: int
+    spectral_candidate_count: int
     spectral_review: tuple[dict[str, object], ...]
 
     def as_dict(self) -> dict[str, object]:
@@ -51,6 +52,7 @@ class TargetWorkspace:
             "target_position": self.target_position,
             "possible_duplicates": list(self.possible_duplicates),
             "spectral_product_count": self.spectral_product_count,
+            "spectral_candidate_count": self.spectral_candidate_count,
             "spectral_review": list(self.spectral_review),
             "capabilities": {
                 "catalog_update": self.catalog_update_available,
@@ -138,6 +140,7 @@ def build_target_workspace(
             session_factory, {requested_target_id},
         ).get(requested_target_id, [])
     )
+    spitzer_discovery = spitzer_discovery_status(session_factory, sdbid)
     return TargetWorkspace(
         sdbid=sdbid,
         display_name=display_name,
@@ -157,6 +160,10 @@ def build_target_workspace(
         spectral_product_count=SpectralService(
             session_factory, ".",
         ).count(sdbid),
+        spectral_candidate_count=(
+            0 if spitzer_discovery is None
+            else int(spitzer_discovery["candidate_count"])
+        ),
         spectral_review=spectral_review,
     )
 

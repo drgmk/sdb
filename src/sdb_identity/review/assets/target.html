@@ -65,8 +65,9 @@
   </dialog>
   <dialog id="spectra-dialog" class="spectra-dialog">
     <form method="dialog" class="dialog-header"><div><h2>Spectra</h2><code>$requested_target_label</code></div><button value="cancel" aria-label="Close spectra dialog">×</button></form>
-    <p>Products inherit one contributor assignment and fit-inclusion state across their segments unless an explicit segment override is shown.</p>
+    <p>Products inherit one contributor assignment and fit-inclusion state across their segments unless an explicit segment override is shown. <button id="discover-spitzer-spectrum" type="button">Refresh Spitzer observations</button></p>
     <div id="spectra-status" class="change-summary muted">Open this dialog to load spectral products.</div>
+    <div id="spectra-discovery-list" class="spectra-discovery-list"></div>
     <div id="spectra-products-list" class="spectra-products-list"></div>
     <section class="decision-meta"><label>Actor <input id="spectra-actor" value="$default_actor"></label><label>Reason <input id="spectra-reason" placeholder="Preview suggests a reason"></label></section>
     <div class="dialog-actions"><button id="apply-spectral-decision" type="button" disabled>Apply spectral decision</button></div>

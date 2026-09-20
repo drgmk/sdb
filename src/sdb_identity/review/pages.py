@@ -385,6 +385,7 @@ def render_target_page(
     catalog_update_available = workspace.catalog_update_available
     nearby_import_available = workspace.nearby_import_available
     spectral_product_count = workspace.spectral_product_count
+    spectral_candidate_count = workspace.spectral_candidate_count
     spectral_review = workspace.spectral_review
     target_position = workspace.target_position
     target = next(
@@ -716,7 +717,14 @@ def render_target_page(
         readiness_text=readiness_text,
         navigation=navigation_html,
         external_resources=external_resource_html,
-        spectra_label=_e(f"Spectra {spectral_product_count}"),
+        spectra_label=_e(
+            f"Spectra {spectral_product_count}"
+            + (
+                f" · {spectral_candidate_count} candidate"
+                f"{'s' if spectral_candidate_count != 1 else ''}"
+                if spectral_candidate_count else ""
+            )
+        ),
         spectra_class="needs-attention" if spectral_review else "",
         nearby_import_disabled="" if nearby_import_available else " disabled",
         nearby_import_title=_e(

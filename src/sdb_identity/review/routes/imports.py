@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
+from ...spectra import discover_spitzer_observations
 from ..import_commands import (
     apply_nearby_import_command,
     review_catalog_coverage_command,
@@ -106,4 +109,19 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
                 context.dashboard_cache.invalidate()
             return value
         except (KeyError, ValueError, RuntimeError) as error:
+            raise command_error(error) from error
+
+    @app.post("/api/spectra/discover-spitzer")
+    async def spectra_discover_spitzer(payload: dict[str, object]):
+        try:
+            target = str(payload.get("target") or "").strip()
+            if not target:
+                raise ValueError("target is required")
+            radius = float(payload.get("radius_arcsec") or 6.0)
+            return asdict(discover_spitzer_observations(
+                context.session_factory,
+                target,
+                radius_arcsec=radius,
+            ))
+        except (KeyError, TypeError, ValueError, RuntimeError) as error:
             raise command_error(error) from error
