@@ -86,6 +86,8 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     assert list(table["Lim"]) == [0, 0, 1]
     assert list(table["exclude"]) == [0, 1, 0]
     assert list(table["private"]) == [0, 0, 1]
+    assert table.meta["keywords"]["sdf_package"]["value"] == "."
+    assert "spectra_manifest" not in table.meta["keywords"]
     from sdf.photometry import Photometry
 
     photometry = Photometry.read_sdb_file(output)
@@ -336,6 +338,10 @@ def test_package_export_packages_joint_physical_inputs_under_composite_sdbid(
     )
     assert list(component_a_table["Band"]) == ["BT"]
     assert list(component_b_table["Band"]) == ["VT"]
+    assert all(
+        table.meta["keywords"]["sdf_package"]["value"] == "."
+        for table in (component_a_table, component_b_table)
+    )
     combined = Table.read(
         package_dir / f"{system.sdbid}-rawphot.txt",
         format="ascii.ipac",
@@ -344,6 +350,7 @@ def test_package_export_packages_joint_physical_inputs_under_composite_sdbid(
     assert list(combined["Band"]) == ["WISE22"]
     assert sum(map(len, (component_a_table, component_b_table, combined))) == 3
     assert combined.meta["keywords"]["id"]["value"] == system.sdbid
+    assert combined.meta["keywords"]["sdf_package"]["value"] == "."
 
     manifest = json.loads(
         (tmp_path / f"export-{result.run_id}-manifest.json").read_text()

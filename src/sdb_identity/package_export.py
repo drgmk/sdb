@@ -16,6 +16,7 @@ from .dirty import export_dirty_watermark, mark_exported_through
 from .export import (
     load_target_export_snapshot,
     projection_sha256,
+    reconcile_package_keywords,
     write_ipac_atomic,
 )
 from .fitting_groups import fitting_group_report
@@ -293,6 +294,29 @@ class PackageExportService:
                         if item["status"] != "failed":
                             item["status"] = "failed"
                             item["error"] = str(error)
+                if not package_failed:
+                    try:
+                        spectra_manifest = (
+                            "spectra.yml"
+                            if (package_dir / "spectra.yml").is_file()
+                            else None
+                        )
+                        for observation in package.observations:
+                            item = items_by_target_id[observation.target_id]
+                            output = Path(item["output"])
+                            changed = reconcile_package_keywords(
+                                output,
+                                spectra_manifest=spectra_manifest,
+                            )
+                            item["sha256"] = self._sha256(output)
+                            if changed and item["status"] == "skipped":
+                                item["status"] = "exported"
+                    except (OSError, ValueError) as error:
+                        package_failed = True
+                        for item in package_items:
+                            if item["status"] != "failed":
+                                item["status"] = "failed"
+                                item["error"] = str(error)
             package_rows.append({
                 "package_id": package.package_id,
                 "directory": package.directory_name,

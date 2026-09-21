@@ -7,6 +7,7 @@ import pytest
 import yaml
 import numpy as np
 from astropy.io import fits
+from astropy.table import Table
 from sqlalchemy import select
 
 from sdb_identity.cli import main
@@ -205,6 +206,13 @@ def test_spectrum_export_writes_portable_sdf_manifest(
     asset = package / payload["spectra"][0]["file"]
     assert asset.is_file()
     assert hashlib.sha256(asset.read_bytes()).hexdigest() == imported.sha256
+    rawphot = Table.read(
+        package / f"{target.sdbid}-rawphot.txt", format="ascii.ipac",
+    )
+    assert rawphot.meta["keywords"]["sdf_package"]["value"] == "."
+    assert rawphot.meta["keywords"]["spectra_manifest"]["value"] == (
+        "spectra.yml"
+    )
 
     manifest = json.loads(
         (output / f"export-{result.run_id}-manifest.json").read_text()
@@ -247,6 +255,11 @@ def test_product_and_segment_policy_are_reflected_in_export(
     )
     assert not (output / target.sdbid / "spectra.yml").exists()
     assert not (output / target.sdbid / "spectra").exists()
+    rawphot = Table.read(
+        output / target.sdbid / f"{target.sdbid}-rawphot.txt",
+        format="ascii.ipac",
+    )
+    assert "spectra_manifest" not in rawphot.meta["keywords"]
 
 
 def test_product_key_cannot_silently_change_assets(session_factory, tmp_path):

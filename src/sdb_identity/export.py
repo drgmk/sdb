@@ -281,6 +281,41 @@ def write_ipac_atomic(
 ) -> Path:
     """Write and atomically replace one rawphot destination."""
 
+    return _write_ipac_table_atomic(serialize_ipac(projection), output)
+
+
+def reconcile_package_keywords(
+    output: str | Path,
+    *,
+    spectra_manifest: str | None = None,
+) -> bool:
+    """Reconcile portable package pointers on an existing rawphot file."""
+
+    output = Path(output)
+    table = Table.read(output, format="ascii.ipac")
+    keywords = table.meta.setdefault("keywords", {})
+    desired = {
+        "sdf_package": ".",
+        "spectra_manifest": spectra_manifest,
+    }
+    changed = False
+    for name, value in desired.items():
+        current = keywords.get(name, {}).get("value")
+        if value is None:
+            if name in keywords:
+                del keywords[name]
+                changed = True
+        elif current != value:
+            keywords[name] = {"value": value}
+            changed = True
+    if changed:
+        _write_ipac_table_atomic(table, output)
+    return changed
+
+
+def _write_ipac_table_atomic(table: Table, output: str | Path) -> Path:
+    """Atomically replace an IPAC table, preserving its metadata."""
+
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_value = tempfile.mkstemp(
@@ -291,7 +326,7 @@ def write_ipac_atomic(
     os.close(descriptor)
     temporary = Path(temporary_value)
     try:
-        _write_ipac_table(serialize_ipac(projection), temporary)
+        _write_ipac_table(table, temporary)
         with temporary.open("rb") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary, output)

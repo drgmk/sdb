@@ -35,6 +35,8 @@ def test_export_is_sdf_compatible(session_factory, tmp_path):
     assert table.meta["keywords"]["sp_type"]["value"] == "F5V"
     assert table.meta["keywords"]["plx_value"]["value"] == 12.3
     assert table.meta["keywords"]["otype"]["value"] == "Star"
+    assert "sdf_package" not in table.meta["keywords"]
+    assert "spectra_manifest" not in table.meta["keywords"]
 
     from sdf.photometry import Photometry
 
