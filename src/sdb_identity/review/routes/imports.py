@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fastapi import Request
+
 from dataclasses import asdict
 
 from ...spectra import discover_spitzer_observations
@@ -21,7 +23,8 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
         return HTTPException(status_code=409, detail=str(error))
 
     @app.post("/api/relatives/preview")
-    async def relatives_preview(payload: dict[str, object]):
+    async def relatives_preview(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_relatives_command(
                 context.session_factory,
@@ -35,7 +38,8 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/relatives/apply")
-    async def relatives_apply(payload: dict[str, object]):
+    async def relatives_apply(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_relatives_command(
                 context.session_factory,
@@ -52,7 +56,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/catalog-coverage/preview")
-    async def catalog_coverage_preview(payload: dict[str, object]):
+    async def catalog_coverage_preview(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_catalog_coverage_command(
                 context.session_factory,
@@ -66,7 +73,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/catalog-coverage/apply")
-    async def catalog_coverage_apply(payload: dict[str, object]):
+    async def catalog_coverage_apply(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_catalog_coverage_command(
                 context.session_factory,
@@ -85,7 +95,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/nearby-import/search")
-    async def nearby_import_search(payload: dict[str, object]):
+    async def nearby_import_search(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             return search_nearby_import_command(
                 context.session_factory,
@@ -96,7 +109,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/nearby-import/apply")
-    async def nearby_import_apply(payload: dict[str, object]):
+    async def nearby_import_apply(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             value = apply_nearby_import_command(
                 context.session_factory,
@@ -112,7 +128,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/spectra/discover-spitzer")
-    async def spectra_discover_spitzer(payload: dict[str, object]):
+    async def spectra_discover_spitzer(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             target = str(payload.get("target") or "").strip()
             if not target:

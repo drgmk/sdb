@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..service import IdentityService
+from .auth import ReviewAuthorizer
 from .dashboard_cache import ReviewDashboardCache
 
 
@@ -26,3 +27,24 @@ class ReviewWebContext:
     reference_store: object | None = None
     asset_root: Path | None = None
     dashboard_cache: ReviewDashboardCache | None = None
+    base_path: str = ""
+    sdf_base_url: str | None = None
+    authorizer: ReviewAuthorizer | None = None
+    csrf_token: str = ""
+
+    @property
+    def proxy_auth_enabled(self) -> bool:
+        return self.authorizer is not None
+
+    def actor_for_request(self, request: object) -> str:
+        if self.authorizer is None:
+            return self.default_actor
+        return self.authorizer.principal(request.headers).username
+
+    def prepare_payload(
+        self, payload: dict[str, object], request: object,
+    ) -> dict[str, object]:
+        value = dict(payload)
+        if self.authorizer is not None:
+            value["actor"] = self.actor_for_request(request)
+        return value

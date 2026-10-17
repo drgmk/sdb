@@ -1,5 +1,5 @@
 <main>
-  <h1>SDB sample review <a class="section-link" href="/catalogs">Catalogs</a></h1>
+  <h1>SDB sample review <a class="section-link" href="$review_root/catalogs">Catalogs</a></h1>
   <p class="muted">Sample <code>$sample</code>. Current detections and accepted ownership are live from SQLite; open a target for detailed proposals.</p>
   <div class="summary">
     <span><strong>$target_count</strong> sample targets</span>
@@ -18,7 +18,7 @@
     <label>Provider <select name="provider">$provider_options</select></label>
     <label>Search <input name="search" value="$search" placeholder="name, target, band, action"></label>
     <label>Rows <select name="page_size">$page_size_options</select></label>
-    <div class="filter-actions"><button type="submit">Apply filters</button><a href="/">Clear</a></div>
+    <div class="filter-actions"><button type="submit">Apply filters</button><a href="$review_root/">Clear</a></div>
   </form>
   <div class="queue-page-heading">
     <p class="muted queue-count">Showing <strong>$shown_start–$shown_end</strong> of $filtered_count matching targets ($total_count total).</p>

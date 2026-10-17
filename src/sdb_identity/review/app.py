@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import threading
 import webbrowser
 from pathlib import Path
@@ -10,6 +11,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..service import IdentityService
+from .auth import ReviewAuthorizer, normalize_base_path
 
 
 def create_review_app(
@@ -22,6 +24,12 @@ def create_review_app(
     catalog_update_factory: Callable[[], object] | None = None,
     reference_store: object | None = None,
     asset_root: str | Path | None = None,
+    base_path: str = "",
+    sdf_base_url: str | None = None,
+    auth_user_header: str | None = None,
+    auth_group_file: str | Path | None = None,
+    auth_admin_group: str = "admin",
+    csrf_token: str | None = None,
 ):
     try:
         from fastapi import FastAPI
@@ -36,6 +44,18 @@ def create_review_app(
     from .context import ReviewWebContext
     from .dashboard_cache import ReviewDashboardCache
 
+    if bool(auth_user_header) != bool(auth_group_file):
+        raise ValueError(
+            "review authentication requires both user header and group file"
+        )
+    authorizer = (
+        ReviewAuthorizer(
+            user_header=str(auth_user_header),
+            group_file=auth_group_file,
+            admin_group=auth_admin_group,
+        )
+        if auth_user_header and auth_group_file else None
+    )
     app = FastAPI(title="SDB review", docs_url=None, redoc_url=None)
     context = ReviewWebContext(
         session_factory=session_factory,
@@ -61,7 +81,36 @@ def create_review_app(
             all_targets=all_targets,
             catalog_providers=catalog_coverage_providers,
         ) if sample is not None or all_targets else None,
+        base_path=normalize_base_path(base_path),
+        sdf_base_url=(
+            str(sdf_base_url).rstrip("/") if sdf_base_url is not None else None
+        ),
+        authorizer=authorizer,
+        csrf_token=csrf_token or secrets.token_urlsafe(24),
     )
+
+    if authorizer is not None:
+        from fastapi.responses import JSONResponse
+
+        @app.middleware("http")
+        async def authenticate_review_request(request, call_next):
+            try:
+                authorizer.principal(request.headers)
+            except PermissionError as error:
+                return JSONResponse(
+                    {"detail": str(error)},
+                    status_code=(
+                        401 if "authentication" in str(error) else 403
+                    ),
+                )
+            if (
+                request.method == "POST"
+                and request.headers.get("X-SDB-Token") != context.csrf_token
+            ):
+                return JSONResponse(
+                    {"detail": "invalid review request token"}, status_code=403
+                )
+            return await call_next(request)
     register_page_routes(app, context)
     register_decision_routes(app, context)
     register_import_routes(app, context)
@@ -83,6 +132,11 @@ def serve_review_ui(
     catalog_update_factory: Callable[[], object] | None = None,
     reference_store: object | None = None,
     asset_root: str | Path | None = None,
+    base_path: str = "",
+    sdf_base_url: str | None = None,
+    auth_user_header: str | None = None,
+    auth_group_file: str | Path | None = None,
+    auth_admin_group: str = "admin",
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("the review UI currently binds to localhost only")
@@ -105,8 +159,13 @@ def serve_review_ui(
         catalog_update_factory=catalog_update_factory,
         reference_store=reference_store,
         asset_root=asset_root,
+        base_path=base_path,
+        sdf_base_url=sdf_base_url,
+        auth_user_header=auth_user_header,
+        auth_group_file=auth_group_file,
+        auth_admin_group=auth_admin_group,
     )
-    url = f"http://{host}:{port}/"
+    url = f"http://{host}:{port}{normalize_base_path(base_path)}/"
     if open_browser:
         threading.Timer(0.7, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=host, port=port, log_level="info")

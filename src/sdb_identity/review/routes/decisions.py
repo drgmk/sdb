@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fastapi import Request
+
 from ..commands import (
     review_catalog_association_command,
     review_detection_command,
@@ -33,7 +35,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             )
 
     @app.post("/api/decision/preview")
-    async def decision_preview(payload: dict[str, object]):
+    async def decision_preview(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_detection_command(
                 context.session_factory, payload, apply=False
@@ -42,7 +45,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/decision/apply")
-    async def decision_apply(payload: dict[str, object]):
+    async def decision_apply(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_detection_command(
                 context.session_factory, payload, apply=True
@@ -62,7 +66,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/lifecycle/preview")
-    async def lifecycle_preview(payload: dict[str, object]):
+    async def lifecycle_preview(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_lifecycle_command(
                 context.session_factory, payload, apply=False
@@ -71,7 +76,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/lifecycle/apply")
-    async def lifecycle_apply(payload: dict[str, object]):
+    async def lifecycle_apply(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_lifecycle_command(
                 context.session_factory, payload, apply=True
@@ -82,7 +88,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/eligibility/preview")
-    async def eligibility_preview(payload: dict[str, object]):
+    async def eligibility_preview(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_eligibility_command(
                 context.session_factory, payload, apply=False
@@ -91,7 +98,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/eligibility/apply")
-    async def eligibility_apply(payload: dict[str, object]):
+    async def eligibility_apply(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_eligibility_command(
                 context.session_factory, payload, apply=True
@@ -108,7 +116,10 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/provider-result/preview")
-    async def provider_result_preview(payload: dict[str, object]):
+    async def provider_result_preview(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_provider_result_command(
                 context.session_factory,
@@ -120,7 +131,10 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/provider-result/apply")
-    async def provider_result_apply(payload: dict[str, object]):
+    async def provider_result_apply(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_provider_result_command(
                 context.session_factory,
@@ -140,7 +154,10 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/catalog-association/preview")
-    async def catalog_association_preview(payload: dict[str, object]):
+    async def catalog_association_preview(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_catalog_association_command(
                 context.session_factory, payload, apply=False
@@ -149,7 +166,10 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/catalog-association/apply")
-    async def catalog_association_apply(payload: dict[str, object]):
+    async def catalog_association_apply(
+        request: Request, payload: dict[str, object],
+    ):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_catalog_association_command(
                 context.session_factory, payload, apply=True
@@ -163,7 +183,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/spectra/preview")
-    async def spectra_preview(payload: dict[str, object]):
+    async def spectra_preview(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             return review_spectral_command(
                 context.session_factory, payload, apply=False,
@@ -172,7 +193,8 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
             raise command_error(error) from error
 
     @app.post("/api/spectra/apply")
-    async def spectra_apply(payload: dict[str, object]):
+    async def spectra_apply(request: Request, payload: dict[str, object]):
+        payload = context.prepare_payload(payload, request)
         try:
             value = review_spectral_command(
                 context.session_factory, payload, apply=True,

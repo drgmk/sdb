@@ -18,6 +18,7 @@ function rememberActor(value){
   const actor=String(value||'').trim();
   if(!actor)return actor;
   setActorInputs(actor);
+  if(window.SDB_ACTOR_LOCKED)return actor;
   try{localStorage.setItem('sdb-review-actor',actor);}catch(error){/* Optional convenience only. */}
   return actor;
 }
@@ -30,7 +31,9 @@ function restoreActor(){
   }catch(error){/* Fall back to the server-rendered value. */}
   const serverActor=String(window.SDB_DEFAULT_ACTOR||'').trim();
   const newServerSession=window.SDB_REVIEW_SESSION&&previousSession!==window.SDB_REVIEW_SESSION;
-  const actor=(newServerSession&&serverActor)?serverActor:(remembered||serverActor);
+  const actor=window.SDB_ACTOR_LOCKED
+    ? serverActor
+    : ((newServerSession&&serverActor)?serverActor:(remembered||serverActor));
   setActorInputs(actor);
   try{
     if(actor)localStorage.setItem('sdb-review-actor',actor);
@@ -300,7 +303,10 @@ function resetEligibilityControls(section){
   });
 }
 async function request(url,payload){
-  const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+  if(url.startsWith('/'))url=String(window.SDB_REVIEW_ROOT||'')+url;
+  const headers={'content-type':'application/json'};
+  if(window.SDB_CSRF_TOKEN)headers['X-SDB-Token']=window.SDB_CSRF_TOKEN;
+  const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(payload)});
   const value=await response.json();
   if(!response.ok) throw new Error(value.detail||response.statusText);
   return value;
@@ -546,7 +552,7 @@ function renderRelativeRows(value){
     const status=String(row.action).replaceAll('_',' ');
     const relationship=`${escapeHtml(row.direction)}${row.component_label?` · component ${escapeHtml(row.component_label)}`:''}`;
     const types=(row.object_types||[]).join(', ')||row.object_type||'—';
-    return `<tr class="${warnings.length?'relative-risky':''}"><td>${selection}</td><td><a href="${escapeHtml(simbadUrl)}" target="_blank" rel="noopener">${escapeHtml(row.main_id)}</a>${row.matched_sdbid?`<br><a class="muted" href="/target/${encodeURIComponent(row.matched_sdbid)}">${escapeHtml(row.matched_sdbid)}</a>`:''}</td><td>${relationship}<br><span class="muted">${escapeHtml(status)}</span></td><td>${escapeHtml(types)}</td><td class="relative-distance">${relativeSeparation(row.separation_arcsec)}</td><td>${assessment}</td></tr>`;
+    return `<tr class="${warnings.length?'relative-risky':''}"><td>${selection}</td><td><a href="${escapeHtml(simbadUrl)}" target="_blank" rel="noopener">${escapeHtml(row.main_id)}</a>${row.matched_sdbid?`<br><a class="muted" href="${window.SDB_REVIEW_ROOT||''}/target/${encodeURIComponent(row.matched_sdbid)}">${escapeHtml(row.matched_sdbid)}</a>`:''}</td><td>${relationship}<br><span class="muted">${escapeHtml(status)}</span></td><td>${escapeHtml(types)}</td><td class="relative-distance">${relativeSeparation(row.separation_arcsec)}</td><td>${assessment}</td></tr>`;
   }).join('');
   document.getElementById('relatives-results').hidden=value.relatives.length===0;
   body.querySelectorAll('input').forEach(input=>input.addEventListener('change',updateRelativesApplyButton));
@@ -605,7 +611,7 @@ function renderNearbyImportRows(value){
     if(row.current_target){
       status='Current target';
     }else if(row.existing_sdbid){
-      status=`<a href="/target/${encodeURIComponent(row.existing_sdbid)}">${escapeHtml(row.existing_sdbid)}</a>`;
+      status=`<a href="${window.SDB_REVIEW_ROOT||''}/target/${encodeURIComponent(row.existing_sdbid)}">${escapeHtml(row.existing_sdbid)}</a>`;
     }else if(row.blocked_reason){
       status=`Context only · ${escapeHtml(row.blocked_reason)}`;
     }
@@ -677,7 +683,7 @@ document.getElementById('apply-nearby-import').addEventListener('click',async()=
     });
     renderHumanSummary(summary,value);
     const links=value.items.filter(item=>item.sdbid).map(item=>
-      `<a href="/target/${encodeURIComponent(item.sdbid)}">Open ${escapeHtml(item.requested_name)}</a>`
+      `<a href="${window.SDB_REVIEW_ROOT||''}/target/${encodeURIComponent(item.sdbid)}">Open ${escapeHtml(item.requested_name)}</a>`
     );
     document.getElementById('nearby-import-target-links').innerHTML=links.join('');
     for(const input of document.querySelectorAll('#nearby-import-rows input:checked')){

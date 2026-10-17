@@ -69,6 +69,7 @@ def write_review_sky_html(
 def render_review_sky_html(
     view: ReviewSkyView, *, embedded: bool = False,
     spectral_preview: dict[str, object] | None = None,
+    base_path: str = "",
 ) -> str:
     import plotly.graph_objects as go
     import plotly.io as pio
@@ -491,12 +492,17 @@ def render_review_sky_html(
         else f'<div class="muted sed-note">{sed_error_count} SED input(s) could not be rendered.</div>'
     )
     escaped_title = html.escape(title)
+    base_href = html.escape(
+        (str(base_path).rstrip("/") if base_path else "") + "/",
+        quote=True,
+    )
     body_class = "embedded" if embedded else "standalone"
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>{escaped_title}</title>
+  <base href="{base_href}">
   <style>
     :root {{
       color-scheme: light dark;
@@ -622,6 +628,7 @@ def render_review_sky_html(
   </main>
   <script>
     const view = {payload_json};
+    const reviewRoot = {json.dumps(base_path)};
     const labelAnnotations = {label_json};
     const positionalShapes = {shape_json};
     const statusColors = {{target: "#111827", nearby: "#0f766e", match: "#f59e0b", accepted: "#16a34a", associated: "#16a34a", ambiguous: "#f59e0b", no_match: "#2563eb", rejected: "#2563eb", transient_failure: "#dc2626", permanent_failure: "#991b1b", candidate: "#2563eb", review_neighbour: "#94a3b8"}};
@@ -675,7 +682,7 @@ def render_review_sky_html(
       return ` · catalog query for ${{targetMainId(point.run_target_sdbid)}}`;
     }}
     function targetReviewLink(sdbid, label) {{
-      return `<a href="/target/${{encodeURIComponent(sdbid)}}" target="_top">${{escapeHtml(String(label || sdbid))}}</a>`;
+      return `<a href="${{reviewRoot}}/target/${{encodeURIComponent(sdbid)}}" target="_top">${{escapeHtml(String(label || sdbid))}}</a>`;
     }}
     function targetMainId(sdbid, fallback) {{
       const context = view.system_context || {{}};

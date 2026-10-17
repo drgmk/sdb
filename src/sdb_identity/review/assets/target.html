@@ -1,7 +1,8 @@
 <main class="live-workspace">
   <header class="live-header">
     <span><a href="$back_url">← readiness queue</a></span>
-    <span><a href="/catalogs">Catalogs</a></span>
+    <span><a href="$review_root/catalogs">Catalogs</a></span>
+    $sdf_links
     <strong>$target_heading</strong>
     <span class="muted">$target_role/$target_state · $readiness_text</span>
     $navigation
@@ -13,11 +14,11 @@
       <button id="classify-target" class="$role_button_class" type="button">$role_button_label</button>
     </div>
   </header>
-  <iframe id="sky-review" title="Sky and system review for $sdbid" src="/target/$quoted_sdbid/sky"></iframe>
+  <iframe id="sky-review" title="Sky and system review for $sdbid" src="$review_root/target/$quoted_sdbid/sky"></iframe>
   <aside id="assignment-drawer" class="assignment-drawer" hidden>
     <div class="drawer-header"><div><h2 id="drawer-title">Review tools</h2><div id="selected-source" class="muted"></div></div><button id="close-drawer" type="button" aria-label="Close review drawer">×</button></div>
     <p id="assignment-prompt" class="muted">Select a plotted catalog source to review it.</p>
-    <section class="decision-meta"><label>Actor <input id="actor" value="$default_actor"></label><label>Reason <input id="reason" placeholder="Preview suggests a reason"></label></section>
+    <section class="decision-meta"><label>Actor <input id="actor" value="$default_actor"$actor_readonly></label><label>Reason <input id="reason" placeholder="Preview suggests a reason"></label></section>
     <section id="catalog-association-editor" class="detection" hidden>
       <h3>Source association</h3>
       <p id="catalog-association-context" class="muted"></p>
@@ -49,7 +50,7 @@
     <label class="role-choice"><input type="radio" name="lifecycle-role" value="physical"$physical_checked> <strong>Physical / fitted model</strong><span>Fit one photospheric model for this target. Use this for an unresolved combined-light AB system when A and B are not separately modelled; WDS multiplicity remains recorded.</span></label>
     <label class="role-choice"><input type="radio" name="lifecycle-role" value="composite"$composite_checked> <strong>Composite / measurement scope</strong><span>Do not fit this target itself. Its measurements must be assigned to separately imported physical contributors such as A and B.</span></label>
     <p id="lifecycle-warning" class="warning" hidden>A composite without imported physical contributors will remain unresolved for joint fitting. Choose physical if one combined-light model is the intended approximation.</p>
-    <section class="decision-meta"><label>Actor <input id="lifecycle-actor" value="$default_actor"></label><label>Reason <input id="lifecycle-reason" placeholder="Preview suggests a reason"></label></section>
+    <section class="decision-meta"><label>Actor <input id="lifecycle-actor" value="$default_actor"$actor_readonly></label><label>Reason <input id="lifecycle-reason" placeholder="Preview suggests a reason"></label></section>
     <div class="dialog-actions"><button id="preview-lifecycle" type="button">Preview role decision</button><button id="apply-lifecycle" type="button" disabled>Apply audited decision</button></div>
     <div id="lifecycle-preview" class="change-summary muted">Choose a role, then preview.</div>
   </dialog>
@@ -59,7 +60,7 @@
     <div id="relatives-results" class="relatives-results" hidden>
       <table><thead><tr><th>Import</th><th>SIMBAD relative</th><th>Relationship</th><th>Type</th><th>d</th><th>Assessment</th></tr></thead><tbody id="relatives-rows"></tbody></table>
     </div>
-    <section class="decision-meta"><label>Actor <input id="relatives-actor" value="$default_actor"></label><label>Reason <input id="relatives-reason" placeholder="Preview suggests a reason"></label></section>
+    <section class="decision-meta"><label>Actor <input id="relatives-actor" value="$default_actor"$actor_readonly></label><label>Reason <input id="relatives-reason" placeholder="Preview suggests a reason"></label></section>
     <div class="dialog-actions"><button id="preview-relatives" type="button">Refresh relatives</button><button id="apply-relatives" type="button" disabled>Import selected relatives</button></div>
     <div id="relatives-preview" class="change-summary muted">Open this dialog from Immediate SIMBAD relatives in the system column.</div>
   </dialog>
@@ -69,7 +70,7 @@
     <div id="spectra-status" class="change-summary muted">Open this dialog to load spectral products.</div>
     <div id="spectra-discovery-list" class="spectra-discovery-list"></div>
     <div id="spectra-products-list" class="spectra-products-list"></div>
-    <section class="decision-meta"><label>Actor <input id="spectra-actor" value="$default_actor"></label><label>Reason <input id="spectra-reason" placeholder="Preview suggests a reason"></label></section>
+    <section class="decision-meta"><label>Actor <input id="spectra-actor" value="$default_actor"$actor_readonly></label><label>Reason <input id="spectra-reason" placeholder="Preview suggests a reason"></label></section>
     <div class="dialog-actions"><button id="apply-spectral-decision" type="button" disabled>Apply spectral decision</button></div>
     <div id="spectra-preview" class="change-summary muted">Choose a product or segment action to preview it.</div>
   </dialog>
@@ -95,5 +96,5 @@
     <div id="catalog-coverage-preview" class="change-summary muted">Open this dialog to check direct provider coverage.</div>
   </dialog>
 </main>
-<script>window.SDB_TARGET=$sdbid_json;window.SDB_TARGET_NAMES=$target_names_json;window.SDB_FIT_TARGETS=$fit_targets_json;window.SDB_RAW_ROW_DETECTIONS=$raw_row_detections_json;window.SDB_CATALOG_UPDATE_AVAILABLE=$catalog_update_available_json;window.SDB_DEFAULT_ACTOR=$default_actor_json;window.SDB_REVIEW_SESSION=$review_session_id_json;</script>
+<script>window.SDB_TARGET=$sdbid_json;window.SDB_TARGET_NAMES=$target_names_json;window.SDB_FIT_TARGETS=$fit_targets_json;window.SDB_RAW_ROW_DETECTIONS=$raw_row_detections_json;window.SDB_CATALOG_UPDATE_AVAILABLE=$catalog_update_available_json;window.SDB_DEFAULT_ACTOR=$default_actor_json;window.SDB_REVIEW_SESSION=$review_session_id_json;window.SDB_CSRF_TOKEN=$csrf_token_json;window.SDB_ACTOR_LOCKED=$actor_locked_json;window.SDB_REVIEW_ROOT=$review_root_json;</script>
 <script>$workspace_js</script>

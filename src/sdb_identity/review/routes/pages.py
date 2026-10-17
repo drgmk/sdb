@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from fastapi import Request
+
 from ...catalogs.overview import catalog_overview
 from ..dashboard import review_dashboard_report
 from ..pages import (
@@ -39,6 +41,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 "<code>--sample NAME</code> or <code>--all</code> to populate "
                 "the readiness queue."
                 "</p></main>",
+                base_path=context.base_path,
             )
         report = (
             context.dashboard_cache.get(detect_external_changes=True)
@@ -63,10 +66,12 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
             ),
             page=page,
             page_size=page_size if page_size in {50, 100, 250} else 100,
+            base_path=context.base_path,
         )
 
     @app.get("/target/{sdbid}", response_class=HTMLResponse)
     def target(
+        request: Request,
         sdbid: str,
         view: str = "actionable",
         priority: str = "",
@@ -90,8 +95,14 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
             )
             return render_target_page(
                 workspace,
-                default_actor=context.default_actor,
+                default_actor=context.actor_for_request(request),
                 review_session_id=context.review_session_id,
+                base_path=context.base_path,
+                sdf_base_url=context.sdf_base_url,
+                actor_locked=context.proxy_auth_enabled,
+                csrf_token=(
+                    context.csrf_token if context.proxy_auth_enabled else ""
+                ),
             )
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
@@ -115,6 +126,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
         )
         return render_review_sky_html(
             view, embedded=True, spectral_preview=spectral_preview,
+            base_path=context.base_path,
         )
 
     @app.get("/api/readiness")
@@ -137,9 +149,10 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
 
     @app.get("/catalogs", response_class=HTMLResponse)
     def catalogs_page():
-        return render_catalogs_page(catalog_overview(
-            context.reference_store, context.session_factory,
-        ))
+        return render_catalogs_page(
+            catalog_overview(context.reference_store, context.session_factory),
+            base_path=context.base_path,
+        )
 
     @app.get("/api/catalogs")
     def catalogs_api():

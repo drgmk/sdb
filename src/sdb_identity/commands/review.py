@@ -62,6 +62,26 @@ def register_review_parsers(commands, add_parser) -> None:
         action="store_true",
         help="open the local review UI in a browser",
     )
+    review.add_argument(
+        "--base-path", default="",
+        help="public reverse-proxy mount path, for example /review",
+    )
+    review.add_argument(
+        "--sdf-base-url",
+        help="SDF catalog base URL used for SED and fit-configuration links",
+    )
+    review.add_argument(
+        "--auth-user-header",
+        help="trusted reverse-proxy header containing the authenticated user",
+    )
+    review.add_argument(
+        "--auth-group-file",
+        help="Apache-style group file used to authorize review administrators",
+    )
+    review.add_argument(
+        "--auth-admin-group", default="admin",
+        help="group allowed to use the review application (default: admin)",
+    )
     view = add_parser(
         commands,
         "review-view",
@@ -188,6 +208,11 @@ def _run_review_server(context: CliContext) -> int:
             catalog_update_factory=catalog_update_factory,
             reference_store=ReferenceStore(context.reference_database_path),
             asset_root=context.config.asset_root(),
+            base_path=args.base_path,
+            sdf_base_url=args.sdf_base_url,
+            auth_user_header=args.auth_user_header,
+            auth_group_file=args.auth_group_file,
+            auth_admin_group=args.auth_admin_group,
         )
     except (RuntimeError, ValueError) as error:
         print(str(error), file=sys.stderr)

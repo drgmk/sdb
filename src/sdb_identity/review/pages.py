@@ -54,6 +54,7 @@ def render_queue_page(
     *,
     page: int = 1,
     page_size: int = 100,
+    base_path: str = "",
 ) -> str:
     filtered_rows = filtered_queue_rows(report, filters)
     total_filtered = len(filtered_rows)
@@ -68,7 +69,7 @@ def render_queue_page(
         )
         target_query = queue_query(filters, position)
         target_url = (
-            f"/target/{quote(str(row['sdbid']))}{_e(target_query)}"
+            f"{base_path}/target/{quote(str(row['sdbid']))}{_e(target_query)}"
         )
         display_name_html = (
             f"<a href='{target_url}'>{_e(row['display_name'])}</a>"
@@ -148,13 +149,14 @@ def render_queue_page(
         pagination=_queue_pagination(
             filters, page=page, page_count=page_count, page_size=page_size,
         ),
+        review_root=_e(base_path),
         rows=(
             "".join(rows)
             or '<tr><td colspan="9" class="muted">'
             "No sample targets match these filters.</td></tr>"
         ),
     )
-    return render_page(f"SDB review: {sample}", body)
+    return render_page(f"SDB review: {sample}", body, base_path=base_path)
 
 
 def _queue_pagination(
@@ -165,7 +167,7 @@ def _queue_pagination(
     page_size: int,
 ) -> str:
     def url(value: int) -> str:
-        return "/" + queue_query({
+        return queue_query({
             **filters,
             "page": str(value),
             "page_size": str(page_size),
@@ -186,7 +188,9 @@ def _queue_pagination(
     )
 
 
-def render_catalogs_page(report: dict[str, object]) -> str:
+def render_catalogs_page(
+    report: dict[str, object], *, base_path: str = "",
+) -> str:
     rows = []
     for provider in report["providers"]:
         bands = ", ".join(band["name"] for band in provider["bands"]) or "—"
@@ -259,6 +263,7 @@ def render_catalogs_page(report: dict[str, object]) -> str:
         )
     body = _template(
         "catalogs.html",
+        review_root=_e(base_path),
         provider_count=report["provider_count"],
         remote_count=report["remote_count"],
         snapshot_current_count=report["snapshot_current_count"],
@@ -271,7 +276,7 @@ def render_catalogs_page(report: dict[str, object]) -> str:
         ),
         rows="".join(rows),
     )
-    return render_page("SDB catalog providers", body)
+    return render_page("SDB catalog providers", body, base_path=base_path)
 
 
 def _target_external_resources(
@@ -373,6 +378,10 @@ def render_target_page(
     *,
     default_actor: str = "",
     review_session_id: str = "",
+    base_path: str = "",
+    sdf_base_url: str | None = None,
+    actor_locked: bool = False,
+    csrf_token: str = "",
 ) -> str:
     sdbid = workspace.sdbid
     readiness = workspace.readiness
@@ -682,19 +691,19 @@ def render_target_page(
             f"Possible duplicate target: compare with {candidates}."
         )
     if navigation is None:
-        back_url = "/"
+        back_url = f"{base_path}/"
         navigation_html = ""
     else:
-        back_url = str(navigation["back_url"])
+        back_url = _review_url(str(navigation["back_url"]), base_path)
         previous = (
             "<span class='nav-disabled'>← Previous</span>"
             if navigation["previous_url"] is None
-            else f"<a rel='prev' href='{_e(navigation['previous_url'])}'>← Previous</a>"
+            else f"<a rel='prev' href='{_e(_review_url(str(navigation['previous_url']), base_path))}'>← Previous</a>"
         )
         following = (
             "<span class='nav-disabled'>Next →</span>"
             if navigation["next_url"] is None
-            else f"<a rel='next' href='{_e(navigation['next_url'])}'>Next →</a>"
+            else f"<a rel='next' href='{_e(_review_url(str(navigation['next_url']), base_path))}'>Next →</a>"
         )
         queue_state = (
             f"{navigation['position']} of {navigation['count']}"
@@ -708,6 +717,15 @@ def render_target_page(
     body = _template(
         "target.html",
         back_url=_e(back_url),
+        review_root=_e(base_path),
+        review_root_json=json.dumps(base_path),
+        sdf_links=(
+            ""
+            if sdf_base_url is None else (
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/system/" + quote(sdbid) + "/")}">SED</a></span>'
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/system/" + quote(sdbid) + "/")}">Fit config</a></span>'
+            )
+        ),
         target_heading=(
             (f"{_e(display_name)} · " if display_name else "")
             + f"<code>{_e(sdbid)}</code>"
@@ -745,6 +763,9 @@ def render_target_page(
         sdbid=_e(sdbid),
         quoted_sdbid=quote(sdbid),
         default_actor=_e(default_actor),
+        actor_readonly=" readonly" if actor_locked else "",
+        actor_locked_json=json.dumps(actor_locked),
+        csrf_token_json=json.dumps(csrf_token),
         default_actor_json=json.dumps(default_actor),
         review_session_id_json=json.dumps(review_session_id),
         detection_cards="".join(cards) or "<p>No current measurements.</p>",
@@ -772,18 +793,29 @@ def render_target_page(
         workspace_js=_WORKSPACE_JS,
     )
     return render_page(
-        f"SDB review: {sdbid}", body, body_class="live-review"
+        f"SDB review: {sdbid}", body, body_class="live-review",
+        base_path=base_path,
     )
 
 
-def render_page(title: str, body: str, *, body_class: str = "") -> str:
+def render_page(
+    title: str, body: str, *, body_class: str = "", base_path: str = "",
+) -> str:
+    base_href = (str(base_path).rstrip("/") if base_path else "") + "/"
     return _template(
         "page.html",
         title=_e(title),
         css=_CSS,
         body_class=_e(body_class),
+        base_href=_e(base_href),
         body=body,
     )
+
+
+def _review_url(path: str, base_path: str) -> str:
+    if not path.startswith("/") or not base_path:
+        return path
+    return base_path.rstrip("/") + path
 
 
 

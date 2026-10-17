@@ -19,6 +19,7 @@ from sdb_identity.models.catalogs import (
     RawCatalogRow,
 )
 from sdb_identity.models.identity import ExternalIdentifier
+from sdb_identity.models.hierarchy import TargetLifecycleAction
 from sdb_identity.models.photometry import (
     MeasurementEligibilityAction,
     MeasurementTargetAssociation,
@@ -1129,9 +1130,73 @@ def test_review_ui_refuses_non_local_bind(session_factory):
 def test_review_serve_accepts_actor_preset():
     args = parser().parse_args([
         "review", "serve", "--sample", "rehearsal", "--actor", "Grant",
+        "--base-path", "/review", "--sdf-base-url", "",
+        "--auth-user-header", "X-SDF-User",
+        "--auth-group-file", "/srv/sdb/.htgroup",
     ])
 
     assert args.actor == "Grant"
+    assert args.base_path == "/review"
+    assert args.sdf_base_url == ""
+    assert args.auth_user_header == "X-SDF-User"
+
+
+def test_review_proxy_mount_authenticates_admin_and_owns_actor(
+    session_factory, tmp_path,
+):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10.0, dec_deg=-20.0)
+    )
+    groups = tmp_path / ".htgroup"
+    groups.write_text("admin: grant\nreaders: alice\n", encoding="utf-8")
+    client = TestClient(create_review_app(
+        session_factory,
+        all_targets=True,
+        base_path="/review",
+        sdf_base_url="",
+        auth_user_header="X-SDF-User",
+        auth_group_file=groups,
+        csrf_token="test-token",
+    ))
+
+    assert client.get("/").status_code == 401
+    assert client.get("/", headers={"X-SDF-User": "alice"}).status_code == 403
+
+    headers = {"X-SDF-User": "grant"}
+    queue = client.get("/", params={"view": "all"}, headers=headers)
+    assert queue.status_code == 200
+    assert f"/review/target/{target.sdbid}" in queue.text
+    page = client.get(f"/target/{target.sdbid}", headers=headers)
+    assert page.status_code == 200
+    assert '<base href="/review/">' in page.text
+    assert f'src="/review/target/{target.sdbid}/sky"' in page.text
+    assert f'href="/system/{target.sdbid}/"' in page.text
+    assert f'href="/admin/system/{target.sdbid}/"' in page.text
+    assert 'id="actor" value="grant" readonly' in page.text
+
+    payload = {
+        "target": target.sdbid,
+        "role": "physical",
+        "state": "active",
+        "actor": "forged",
+    }
+    assert client.post(
+        "/api/lifecycle/preview", json=payload, headers=headers,
+    ).status_code == 403
+    write_headers = {**headers, "X-SDB-Token": "test-token"}
+    preview = client.post(
+        "/api/lifecycle/preview", json=payload, headers=write_headers,
+    )
+    assert preview.status_code == 200
+    applied = client.post("/api/lifecycle/apply", json={
+        **payload,
+        "reason": "Authenticated review",
+        "state_token": preview.json()["state_token"],
+    }, headers=write_headers)
+    assert applied.status_code == 200
+    with session_factory() as session:
+        action = session.scalar(select(TargetLifecycleAction))
+    assert action.actor == "grant"
 
 
 def test_review_serve_all_selects_all_targets(
