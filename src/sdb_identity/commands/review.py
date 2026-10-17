@@ -151,6 +151,7 @@ def _run_review_server(context: CliContext) -> int:
     from ..catalogs.setup import catalog_operator_service_for_provider
     from .services import build_update_service
     from ..reference.store import ReferenceStore
+    from ..package_export import PackageExportService
     from ..review.app import serve_review_ui
     from ..update import DEFAULT_PROVIDERS, REMOTE_CATALOGS
 
@@ -186,6 +187,8 @@ def _run_review_server(context: CliContext) -> int:
                 context.reference_database_path,
                 offline=args.offline,
             )
+        asset_root = context.config.asset_root()
+        export_root = context.config.export_root()
         serve_review_ui(
             sessions,
             sample=args.sample,
@@ -207,12 +210,18 @@ def _run_review_server(context: CliContext) -> int:
             catalog_coverage_providers=catalog_coverage_providers,
             catalog_update_factory=catalog_update_factory,
             reference_store=ReferenceStore(context.reference_database_path),
-            asset_root=context.config.asset_root(),
+            asset_root=asset_root,
             base_path=args.base_path,
             sdf_base_url=args.sdf_base_url,
             auth_user_header=args.auth_user_header,
             auth_group_file=args.auth_group_file,
             auth_admin_group=args.auth_admin_group,
+            export_service=(
+                None if export_root is None else PackageExportService(
+                    sessions, workers=1, asset_root=asset_root,
+                )
+            ),
+            export_root=export_root,
         )
     except (RuntimeError, ValueError) as error:
         print(str(error), file=sys.stderr)

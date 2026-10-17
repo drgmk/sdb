@@ -103,6 +103,10 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 csrf_token=(
                     context.csrf_token if context.proxy_auth_enabled else ""
                 ),
+                export_available=(
+                    context.export_service is not None
+                    and context.export_root is not None
+                ),
             )
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error

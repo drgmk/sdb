@@ -31,6 +31,8 @@ class ReviewWebContext:
     sdf_base_url: str | None = None
     authorizer: ReviewAuthorizer | None = None
     csrf_token: str = ""
+    export_service: object | None = None
+    export_root: Path | None = None
 
     @property
     def proxy_auth_enabled(self) -> bool:

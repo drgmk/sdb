@@ -382,6 +382,7 @@ def render_target_page(
     sdf_base_url: str | None = None,
     actor_locked: bool = False,
     csrf_token: str = "",
+    export_available: bool = False,
 ) -> str:
     sdbid = workspace.sdbid
     readiness = workspace.readiness
@@ -722,8 +723,8 @@ def render_target_page(
         sdf_links=(
             ""
             if sdf_base_url is None else (
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/system/" + quote(sdbid) + "/")}">SED</a></span>'
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/system/" + quote(sdbid) + "/")}">Fit config</a></span>'
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SED</a></span>'
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/target/" + quote(sdbid))}">Fit config</a></span>'
             )
         ),
         target_heading=(
@@ -766,6 +767,11 @@ def render_target_page(
         actor_readonly=" readonly" if actor_locked else "",
         actor_locked_json=json.dumps(actor_locked),
         csrf_token_json=json.dumps(csrf_token),
+        export_disabled="" if export_available else " disabled",
+        export_title=_e(
+            "Export this reviewed system for SDF fitting"
+            if export_available else "Package export is not configured"
+        ),
         default_actor_json=json.dumps(default_actor),
         review_session_id_json=json.dumps(review_session_id),
         detection_cards="".join(cards) or "<p>No current measurements.</p>",

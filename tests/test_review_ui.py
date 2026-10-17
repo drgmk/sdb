@@ -25,6 +25,7 @@ from sdb_identity.models.photometry import (
     MeasurementTargetAssociation,
 )
 from sdb_identity.models.metadata import MetadataRun, SimbadMetadata
+from sdb_identity.package_export import PackageExportSummary
 from sdb_identity.providers import ProviderError, SimbadNeighbour
 from sdb_identity.photometry.assignments import assign_measurement_target
 from sdb_identity.review.app import create_review_app, serve_review_ui
@@ -1149,6 +1150,24 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     )
     groups = tmp_path / ".htgroup"
     groups.write_text("admin: grant\nreaders: alice\n", encoding="utf-8")
+    export_calls = []
+
+    class FakeExportService:
+        def export(self, output_dir, *, target_reference):
+            export_calls.append((output_dir, target_reference))
+            return PackageExportSummary(
+                run_id=1,
+                selection_kind="target",
+                selection_value=target_reference,
+                selected_target_count=1,
+                target_count=1,
+                package_count=1,
+                exported=1,
+                skipped=0,
+                failed=0,
+                manifest="export-1-manifest.json",
+            )
+
     client = TestClient(create_review_app(
         session_factory,
         all_targets=True,
@@ -1157,6 +1176,8 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
         auth_user_header="X-SDF-User",
         auth_group_file=groups,
         csrf_token="test-token",
+        export_service=FakeExportService(),
+        export_root=tmp_path / "export",
     ))
 
     assert client.get("/").status_code == 401
@@ -1170,9 +1191,17 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     assert page.status_code == 200
     assert '<base href="/review/">' in page.text
     assert f'src="/review/target/{target.sdbid}/sky"' in page.text
-    assert f'href="/system/{target.sdbid}/"' in page.text
-    assert f'href="/admin/system/{target.sdbid}/"' in page.text
+    assert f'href="/target/{target.sdbid}"' in page.text
+    assert f'href="/admin/target/{target.sdbid}"' in page.text
     assert 'id="actor" value="grant" readonly' in page.text
+    assert 'id="export-target" type="button" title=' in page.text
+
+    export = client.post("/api/export", json={
+        "target": target.sdbid,
+    }, headers={**headers, "X-SDB-Token": "test-token"})
+    assert export.status_code == 200
+    assert export.json()["sed_url"] == f"/target/{target.sdbid}"
+    assert export_calls == [(tmp_path / "export", target.sdbid)]
 
     payload = {
         "target": target.sdbid,

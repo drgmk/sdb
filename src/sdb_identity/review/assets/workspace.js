@@ -343,6 +343,24 @@ function renderHumanSummary(element,value){
   element.appendChild(details);
 }
 function renderRequestError(element,error){element.classList.add('muted');element.textContent=error.message;}
+const exportTargetButton=document.getElementById('export-target');
+exportTargetButton?.addEventListener('click',async()=>{
+  exportTargetButton.disabled=true;
+  exportTargetButton.textContent='Updating SED…';
+  try{
+    const value=await request('/api/export',{target:window.SDB_TARGET});
+    exportTargetButton.textContent=value.exported===0?'SED current':'SED updated';
+    exportTargetButton.title=value.exported===0
+      ? 'The fitting inputs were already current'
+      : 'SDF will detect the changed inputs and queue a fit';
+    exportTargetButton.disabled=false;
+    window.setTimeout(()=>{exportTargetButton.textContent='Update SED';},2000);
+  }catch(error){
+    exportTargetButton.disabled=false;
+    exportTargetButton.textContent='Update SED';
+    exportTargetButton.title=error.message;
+  }
+});
 function prefillReason(inputId,preview){
   const input=document.getElementById(inputId);
   if(!input||!preview||!preview.suggested_reason)return;

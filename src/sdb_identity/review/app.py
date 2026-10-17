@@ -30,6 +30,8 @@ def create_review_app(
     auth_group_file: str | Path | None = None,
     auth_admin_group: str = "admin",
     csrf_token: str | None = None,
+    export_service: object | None = None,
+    export_root: str | Path | None = None,
 ):
     try:
         from fastapi import FastAPI
@@ -87,6 +89,11 @@ def create_review_app(
         ),
         authorizer=authorizer,
         csrf_token=csrf_token or secrets.token_urlsafe(24),
+        export_service=export_service,
+        export_root=(
+            None if export_root is None
+            else Path(export_root).expanduser().resolve()
+        ),
     )
 
     if authorizer is not None:
@@ -137,6 +144,8 @@ def serve_review_ui(
     auth_user_header: str | None = None,
     auth_group_file: str | Path | None = None,
     auth_admin_group: str = "admin",
+    export_service: object | None = None,
+    export_root: str | Path | None = None,
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("the review UI currently binds to localhost only")
@@ -164,6 +173,8 @@ def serve_review_ui(
         auth_user_header=auth_user_header,
         auth_group_file=auth_group_file,
         auth_admin_group=auth_admin_group,
+        export_service=export_service,
+        export_root=export_root,
     )
     url = f"http://{host}:{port}{normalize_base_path(base_path)}/"
     if open_browser:
