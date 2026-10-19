@@ -344,20 +344,66 @@ function renderHumanSummary(element,value){
 }
 function renderRequestError(element,error){element.classList.add('muted');element.textContent=error.message;}
 const exportTargetButton=document.getElementById('export-target');
+const waitForStatus=milliseconds=>new Promise(resolve=>window.setTimeout(resolve,milliseconds));
+async function exportJobStatus(jobId){
+  const response=await fetch(`${window.SDB_REVIEW_ROOT||''}/api/export/${encodeURIComponent(jobId)}`);
+  const value=await response.json();
+  if(!response.ok)throw new Error(value.detail||response.statusText);
+  return value;
+}
+async function fitJobStatus(url){
+  const response=await fetch(url);
+  const value=await response.json();
+  if(!response.ok)throw new Error(value.error||response.statusText);
+  return value;
+}
+async function followFitStatus(url){
+  while(true){
+    const value=await fitJobStatus(url);
+    const status=value.job?.status||'waiting';
+    if(status==='queued')exportTargetButton.textContent=`Fit queued #${value.job.id}`;
+    else if(status==='running')exportTargetButton.textContent=`Fitting #${value.job.id}…`;
+    else if(status==='completed'){
+      exportTargetButton.textContent='SED ready';
+      exportTargetButton.title='The updated fit is complete';
+      exportTargetButton.disabled=false;
+      window.setTimeout(()=>{exportTargetButton.textContent='Update SED';},4000);
+      return;
+    }else if(status==='failed'){
+      throw new Error(value.job.error||'SDF fit failed');
+    }else exportTargetButton.textContent='Waiting for fit…';
+    await waitForStatus(2500);
+  }
+}
 exportTargetButton?.addEventListener('click',async()=>{
   exportTargetButton.disabled=true;
-  exportTargetButton.textContent='Updating SED…';
+  exportTargetButton.textContent='Export queued…';
   try{
-    const value=await request('/api/export',{target:window.SDB_TARGET});
-    exportTargetButton.textContent=value.exported===0?'SED current':'SED updated';
-    exportTargetButton.title=value.exported===0
-      ? 'The fitting inputs were already current'
-      : 'SDF will detect the changed inputs and queue a fit';
-    exportTargetButton.disabled=false;
-    window.setTimeout(()=>{exportTargetButton.textContent='Update SED';},2000);
+    let value=await request('/api/export',{target:window.SDB_TARGET});
+    while(value.status==='queued'||value.status==='running'){
+      exportTargetButton.textContent=value.status==='queued'?'Export queued…':'Exporting…';
+      await waitForStatus(600);
+      value=await exportJobStatus(value.id);
+    }
+    if(value.status==='failed')throw new Error(value.error||'Package export failed');
+    const changed=Number(value.summary?.exported||0);
+    if(!changed){
+      exportTargetButton.textContent='SED current';
+      exportTargetButton.title='The fitting inputs were already current';
+      exportTargetButton.disabled=false;
+      window.setTimeout(()=>{exportTargetButton.textContent='Update SED';},2500);
+      return;
+    }
+    exportTargetButton.textContent='Waiting for fit…';
+    exportTargetButton.title='The export is current; waiting for SDF to fit it';
+    if(value.fit_status_url)await followFitStatus(value.fit_status_url);
+    else{
+      exportTargetButton.textContent='SED updated';
+      exportTargetButton.disabled=false;
+    }
   }catch(error){
     exportTargetButton.disabled=false;
-    exportTargetButton.textContent='Update SED';
+    exportTargetButton.textContent='Update failed';
     exportTargetButton.title=error.message;
   }
 });

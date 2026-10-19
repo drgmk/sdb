@@ -57,6 +57,7 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
         result.exported,
         result.failed,
     ) == (1, 1, 1, 1, 0)
+    assert (tmp_path / ".sdb-export.lock").is_file()
     manifest = json.loads((tmp_path / f"export-{result.run_id}-manifest.json").read_text())
     assert manifest["schema"] == "sdb-fit-package-export"
     assert manifest["selection"]["sample"] == "science"

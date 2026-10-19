@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import Request
-
 from dataclasses import asdict
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
+
+from fastapi import Request
 
 from ...spectra import discover_spitzer_observations
 from ..import_commands import (
@@ -19,9 +19,22 @@ from ..context import ReviewWebContext
 
 def register_import_routes(app: object, context: ReviewWebContext) -> None:
     from fastapi import HTTPException
+    from fastapi.responses import JSONResponse
 
     def command_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=409, detail=str(error))
+
+    def export_job_payload(job: object) -> dict[str, object]:
+        value = job.as_dict()
+        if job.status == "completed" and context.sdf_base_url is not None:
+            base = context.sdf_base_url.rstrip("/")
+            identifier = quote(job.target, safe="")
+            value["sed_url"] = base + "/target/" + identifier
+            value["fit_status_url"] = (
+                base + "/admin/target/" + identifier + "/api/status?" +
+                urlencode({"since": job.started_at or job.created_at})
+            )
+        return value
 
     @app.post("/api/export")
     async def export_target(request: Request, payload: dict[str, object]):
@@ -30,23 +43,22 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             target = str(payload.get("target") or "").strip()
             if not target:
                 raise ValueError("target is required")
-            if context.export_service is None or context.export_root is None:
+            if context.export_queue is None:
                 raise RuntimeError("package export is not configured")
-            summary = context.export_service.export(
-                context.export_root,
-                target_reference=target,
+            job = context.export_queue.submit(
+                target, actor=str(payload.get("actor") or ""),
             )
-            value = asdict(summary)
-            if int(value.get("failed") or 0):
-                raise RuntimeError("one or more fitting inputs failed to export")
-            value["sed_url"] = (
-                None if context.sdf_base_url is None else
-                context.sdf_base_url.rstrip("/") + "/target/" + quote(
-                    target, safe="",
-                )
-            )
-            return value
+            return JSONResponse(export_job_payload(job), status_code=202)
         except (KeyError, OSError, TypeError, ValueError, RuntimeError) as error:
+            raise command_error(error) from error
+
+    @app.get("/api/export/{job_id}")
+    async def export_status(job_id: str):
+        try:
+            if context.export_queue is None:
+                raise RuntimeError("package export is not configured")
+            return export_job_payload(context.export_queue.get(job_id))
+        except (KeyError, RuntimeError) as error:
             raise command_error(error) from error
 
     @app.post("/api/relatives/preview")

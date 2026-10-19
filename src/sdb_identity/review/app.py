@@ -45,6 +45,7 @@ def create_review_app(
     from .routes.pages import register_page_routes
     from .context import ReviewWebContext
     from .dashboard_cache import ReviewDashboardCache
+    from .export_jobs import ReviewExportQueue
 
     if bool(auth_user_header) != bool(auth_group_file):
         raise ValueError(
@@ -59,6 +60,14 @@ def create_review_app(
         if auth_user_header and auth_group_file else None
     )
     app = FastAPI(title="SDB review", docs_url=None, redoc_url=None)
+    export_root_path = (
+        None if export_root is None
+        else Path(export_root).expanduser().resolve()
+    )
+    export_queue = (
+        ReviewExportQueue(export_service, export_root_path)
+        if export_service is not None and export_root_path is not None else None
+    )
     context = ReviewWebContext(
         session_factory=session_factory,
         sample=sample,
@@ -90,11 +99,11 @@ def create_review_app(
         authorizer=authorizer,
         csrf_token=csrf_token or secrets.token_urlsafe(24),
         export_service=export_service,
-        export_root=(
-            None if export_root is None
-            else Path(export_root).expanduser().resolve()
-        ),
+        export_root=export_root_path,
+        export_queue=export_queue,
     )
+    if export_queue is not None:
+        app.router.add_event_handler("shutdown", export_queue.close)
 
     if authorizer is not None:
         from fastapi.responses import JSONResponse

@@ -33,6 +33,7 @@ class ReviewWebContext:
     csrf_token: str = ""
     export_service: object | None = None
     export_root: Path | None = None
+    export_queue: object | None = None
 
     @property
     def proxy_auth_enabled(self) -> bool:

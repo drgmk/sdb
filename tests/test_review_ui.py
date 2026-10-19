@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from time import sleep
 from urllib.parse import quote
 
 from fastapi.testclient import TestClient
@@ -1199,8 +1200,22 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     export = client.post("/api/export", json={
         "target": target.sdbid,
     }, headers={**headers, "X-SDB-Token": "test-token"})
-    assert export.status_code == 200
-    assert export.json()["sed_url"] == f"/target/{target.sdbid}"
+    assert export.status_code == 202
+    export_job = export.json()
+    assert export_job["actor"] == "grant"
+    for _ in range(100):
+        export_job = client.get(
+            f"/api/export/{export_job['id']}", headers=headers,
+        ).json()
+        if export_job["status"] not in {"queued", "running"}:
+            break
+        sleep(0.01)
+    assert export_job["status"] == "completed"
+    assert export_job["summary"]["exported"] == 1
+    assert export_job["sed_url"] == f"/target/{target.sdbid}"
+    assert export_job["fit_status_url"].startswith(
+        f"/admin/target/{target.sdbid}/api/status?since="
+    )
     assert export_calls == [(tmp_path / "export", target.sdbid)]
 
     payload = {

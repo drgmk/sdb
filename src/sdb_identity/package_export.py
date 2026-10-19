@@ -4,9 +4,12 @@ import hashlib
 import json
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import fcntl
 from pathlib import Path
+from threading import Lock
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
@@ -26,6 +29,9 @@ from .progress import NULL_PROGRESS, ProgressReporter
 from .samples.service import SampleService
 from .selection import resolve_target_selection
 from .spectra.export import export_package_spectra
+
+
+_LOCAL_EXPORT_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -89,6 +95,24 @@ class PackageExportService:
     ) -> PackageExportSummary:
         output_dir = Path(output_dir).expanduser().resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
+        with _exclusive_export_lock(output_dir):
+            return self._export_unlocked(
+                output_dir,
+                target_reference=target_reference,
+                sample=sample,
+                all_targets=all_targets,
+                force=force,
+            )
+
+    def _export_unlocked(
+        self,
+        output_dir: Path,
+        *,
+        target_reference: str | int | None = None,
+        sample: str | None = None,
+        all_targets: bool = False,
+        force: bool = False,
+    ) -> PackageExportSummary:
         selection = resolve_target_selection(
             self.sessions,
             target_reference=target_reference,
@@ -429,6 +453,19 @@ class PackageExportService:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+
+@contextmanager
+def _exclusive_export_lock(output_dir: Path):
+    """Serialize package writers and advertise an in-progress export to SDF."""
+
+    lock_path = output_dir / ".sdb-export.lock"
+    with _LOCAL_EXPORT_LOCK, lock_path.open("a+", encoding="utf-8") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def _fit_packages(report: dict[str, object]) -> list[_FitPackage]:
