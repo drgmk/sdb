@@ -67,6 +67,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
             page=page,
             page_size=page_size if page_size in {50, 100, 250} else 100,
             base_path=context.base_path,
+            sdf_base_url=context.sdf_base_url,
         )
 
     @app.get("/target/{sdbid}", response_class=HTMLResponse)
@@ -155,6 +156,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
         return render_catalogs_page(
             catalog_overview(context.reference_store, context.session_factory),
             base_path=context.base_path,
+            sdf_base_url=context.sdf_base_url,
         )
 
     @app.get("/api/catalogs")

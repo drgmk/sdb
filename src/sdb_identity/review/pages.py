@@ -55,6 +55,7 @@ def render_queue_page(
     page: int = 1,
     page_size: int = 100,
     base_path: str = "",
+    sdf_base_url: str | None = None,
 ) -> str:
     filtered_rows = filtered_queue_rows(report, filters)
     total_filtered = len(filtered_rows)
@@ -75,11 +76,19 @@ def render_queue_page(
             f"<a href='{target_url}'>{_e(row['display_name'])}</a>"
             if row.get("display_name") else "<span class='muted'>—</span>"
         )
+        sed_cell = ""
+        if sdf_base_url is not None:
+            sed_url = (
+                sdf_base_url.rstrip("/") + "/target/" +
+                quote(str(row["sdbid"]), safe="")
+            )
+            sed_cell = f"<td><a href='{_e(sed_url)}'>SED</a></td>"
         rows.append(
             f"<tr class='priority-{_e(row['priority'])}' data-classification='{_e(row['classification'])}'>"
             f"<td>{_e(row['priority'])}</td>"
             f"<td>{display_name_html}</td>"
             f"<td><a href='{target_url}'><code>{_e(row['sdbid'])}</code></a></td>"
+            f"{sed_cell}"
             f"<td>{_e(str(row['classification']).replace('_', ' '))}</td>"
             f"<td>{_e(row['role'])}</td><td>{row['detection_count']} / {row['measurement_count']} bands</td>"
             f"<td>{row['unassigned_detection_count']} / {row['mixed_detection_count']}</td>"
@@ -150,9 +159,14 @@ def render_queue_page(
             filters, page=page, page_count=page_count, page_size=page_size,
         ),
         review_root=_e(base_path),
+        sdf_header="<th>fit</th>" if sdf_base_url is not None else "",
+        sdf_catalog_link=(
+            "" if sdf_base_url is None else
+            f' <a class="section-link" href="{_e(sdf_base_url.rstrip("/") + "/")}">SDF catalogue</a>'
+        ),
         rows=(
             "".join(rows)
-            or '<tr><td colspan="9" class="muted">'
+            or f'<tr><td colspan="{10 if sdf_base_url is not None else 9}" class="muted">'
             "No sample targets match these filters.</td></tr>"
         ),
     )
@@ -190,6 +204,7 @@ def _queue_pagination(
 
 def render_catalogs_page(
     report: dict[str, object], *, base_path: str = "",
+    sdf_base_url: str | None = None,
 ) -> str:
     rows = []
     for provider in report["providers"]:
@@ -264,6 +279,10 @@ def render_catalogs_page(
     body = _template(
         "catalogs.html",
         review_root=_e(base_path),
+        sdf_catalog_link=(
+            "" if sdf_base_url is None else
+            f' · <a href="{_e(sdf_base_url.rstrip("/") + "/")}">SDF catalogue</a>'
+        ),
         provider_count=report["provider_count"],
         remote_count=report["remote_count"],
         snapshot_current_count=report["snapshot_current_count"],
@@ -723,7 +742,7 @@ def render_target_page(
         sdf_links=(
             ""
             if sdf_base_url is None else (
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SED</a></span>'
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SDF SED</a></span>'
                 f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/target/" + quote(sdbid))}">Fit config</a></span>'
             )
         ),

@@ -1,5 +1,5 @@
 <main>
-  <h1>SDB sample review <a class="section-link" href="$review_root/catalogs">Catalogs</a></h1>
+  <h1>SDB sample review <a class="section-link" href="$review_root/catalogs">Catalogs</a>$sdf_catalog_link</h1>
   <p class="muted">Sample <code>$sample</code>. Current detections and accepted ownership are live from SQLite; open a target for detailed proposals.</p>
   <div class="summary">
     <span><strong>$target_count</strong> sample targets</span>
@@ -25,7 +25,7 @@
     $pagination
   </div>
   <table>
-    <thead><tr><th>priority</th><th>SIMBAD name</th><th>SDB ID</th><th>classification</th><th>role</th><th>detections</th><th>unassigned / mixed</th><th>providers</th><th>recommended action</th></tr></thead>
+    <thead><tr><th>priority</th><th>SIMBAD name</th><th>SDB ID</th>$sdf_header<th>classification</th><th>role</th><th>detections</th><th>unassigned / mixed</th><th>providers</th><th>recommended action</th></tr></thead>
     <tbody>$rows</tbody>
   </table>
   $pagination
