@@ -69,6 +69,7 @@ class TargetExportSnapshot:
     """One read snapshot plus the dirty-event boundary it includes."""
 
     projection: TargetExportProjection
+    aliases: tuple[str, ...]
     dirty_event_watermark: int | None
 
 
@@ -229,6 +230,9 @@ def load_target_export_snapshot(
     )
     return TargetExportSnapshot(
         projection=projection,
+        aliases=tuple(dict.fromkeys(
+            item.value for item in identifiers if item.source != "sdb"
+        )),
         dirty_event_watermark=export_dirty_watermark(session, target.id),
     )
 

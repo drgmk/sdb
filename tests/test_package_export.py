@@ -4,12 +4,14 @@ import json
 
 from astropy.table import Table
 from sqlalchemy import select, text
+import yaml
 
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
 from sdb_identity.catalogs.types import MeasurementValue
 from sdb_identity.cli import main
 from sdb_identity.models.catalogs import NormalizedMeasurement
 from sdb_identity.models.exports import ExportItem, ExportRun
+from sdb_identity.models.identity import ExternalIdentifier
 from sdb_identity.joint_fit import read_joint_fit
 from sdb_identity.package_export import PackageExportService
 from sdb_identity.photometry.assignments import (
@@ -46,6 +48,13 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     session_factory, tmp_path,
 ):
     target = _sample_with_photometry(session_factory)
+    with session_factory.begin() as session:
+        session.add(ExternalIdentifier(
+            target_id=target.target_id,
+            value="HD     38",
+            normalized_value="HD 38",
+            source="simbad",
+        ))
     result = PackageExportService(session_factory).export(
         tmp_path, sample="science",
     )
@@ -77,10 +86,25 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     }]
     assert manifest["packages"][0]["directory"] == target.sdbid
     assert manifest["packages"][0]["joint_fit"] is None
+    assert manifest["packages"][0]["identities"]["path"] == (
+        f"{target.sdbid}/identities.yml"
+    )
+    assert len(manifest["packages"][0]["identities"]["sha256"]) == 64
     assert manifest["packages"][0]["spectra"] is None
     assert manifest["packages"][0]["model_sdbids"] == [target.sdbid]
     assert manifest["packages"][0]["observation_sdbids"] == [target.sdbid]
     assert not (tmp_path / target.sdbid / "joint-fit.yml").exists()
+    identities = yaml.safe_load(
+        (tmp_path / target.sdbid / "identities.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert identities == {
+        "version": 1,
+        "targets": {
+            target.sdbid: {"aliases": ["HD     38"]},
+        },
+    }
 
     output = tmp_path / target.sdbid / f"{target.sdbid}-rawphot.txt"
     table = Table.read(output, format="ascii.ipac")
@@ -113,8 +137,11 @@ def test_package_export_incremental_rerun_skips_verified_output(
     target = _sample_with_photometry(session_factory)
     service = PackageExportService(session_factory)
     first = service.export(tmp_path, sample="science")
+    identities = tmp_path / target.sdbid / "identities.yml"
+    identities_mtime = identities.stat().st_mtime_ns
     second = service.export(tmp_path, sample="science")
     assert (first.exported, second.exported, second.skipped) == (1, 0, 1)
+    assert identities.stat().st_mtime_ns == identities_mtime
 
     output = tmp_path / target.sdbid / f"{target.sdbid}-rawphot.txt"
     output.write_text(output.read_text() + "\n", encoding="utf-8")
@@ -321,6 +348,7 @@ def test_package_export_packages_joint_physical_inputs_under_composite_sdbid(
         f"{component_a.sdbid}-rawphot.txt",
         f"{component_b.sdbid}-rawphot.txt",
         f"{system.sdbid}-rawphot.txt",
+        "identities.yml",
         "joint-fit.yml",
     }
     assert {path.name for path in package_dir.iterdir()} == expected_files

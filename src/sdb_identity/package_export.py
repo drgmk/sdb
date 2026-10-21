@@ -24,6 +24,7 @@ from .export import (
 )
 from .fitting_groups import fitting_group_report
 from .joint_fit import JointFitDefinition, write_joint_fit
+from .identity_manifest import write_identity_manifest
 from .models.exports import ExportItem, ExportRun
 from .progress import NULL_PROGRESS, ProgressReporter
 from .samples.service import SampleService
@@ -142,6 +143,7 @@ class PackageExportService:
             for package in packages for observation in package.observations
         }
         projection_by_target_id = {}
+        aliases_by_target_id = {}
         watermark_by_target_id = {}
         with self.sessions() as session:
             for target_id in sorted(observations):
@@ -154,6 +156,7 @@ class PackageExportService:
                 projection_by_target_id[target_id] = projection_sha256(
                     snapshot.projection
                 )
+                aliases_by_target_id[target_id] = snapshot.aliases
                 watermark_by_target_id[target_id] = (
                     snapshot.dirty_event_watermark
                 )
@@ -262,6 +265,7 @@ class PackageExportService:
             package_dir = output_dir / package.directory_name
             joint_fit_path = package_dir / "joint-fit.yml"
             joint_fit = None
+            identities = None
             spectra = None
             if not package_failed:
                 expected_rawphot_names = {
@@ -291,6 +295,19 @@ class PackageExportService:
                     joint_fit_path.unlink(missing_ok=True)
                 (package_dir / "joint-fit.json").unlink(missing_ok=True)
                 try:
+                    identities_path = write_identity_manifest(
+                        package_dir / "identities.yml",
+                        {
+                            observation.sdbid: aliases_by_target_id[
+                                observation.target_id
+                            ]
+                            for observation in package.observations
+                        },
+                    )
+                    identities = {
+                        "path": str(identities_path.relative_to(output_dir)),
+                        "sha256": self._sha256(identities_path),
+                    }
                     with self.sessions() as session:
                         spectral_export = export_package_spectra(
                             session,
@@ -353,6 +370,7 @@ class PackageExportService:
                     for observation in package.observations
                 ],
                 "joint_fit": joint_fit,
+                "identities": identities,
                 "spectra": spectra,
             })
 
