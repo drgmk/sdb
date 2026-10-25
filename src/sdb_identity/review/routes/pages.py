@@ -154,14 +154,22 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
     @app.get("/catalogs", response_class=HTMLResponse)
     def catalogs_page():
         return render_catalogs_page(
-            catalog_overview(context.reference_store, context.session_factory),
+            catalog_overview(
+                context.reference_store,
+                context.session_factory,
+                enabled_providers=context.catalog_coverage_providers,
+            ),
             base_path=context.base_path,
             sdf_base_url=context.sdf_base_url,
         )
 
     @app.get("/api/catalogs")
     def catalogs_api():
-        return catalog_overview(context.reference_store, context.session_factory)
+        return catalog_overview(
+            context.reference_store,
+            context.session_factory,
+            enabled_providers=context.catalog_coverage_providers,
+        )
 
     @app.get("/api/target/{sdbid}")
     def target_api(

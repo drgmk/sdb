@@ -31,6 +31,7 @@ from ..reference_definitions import (
     KOEN10_BIBCODE, KOEN10_DEFINITION,
     PAUNZEN15_BIBCODE, PAUNZEN15_DEFINITION,
     TDSC_BIBCODE, TDSC_DEFINITION, V70A_DEFINITION,
+    TLDR_PACS_BIBCODE, TLDR_PACS_DEFINITION,
     UBVMEANS_BIBCODE, UBVMEANS_DEFINITION,
     SnapshotCatalogDefinition,
 )
@@ -253,7 +254,31 @@ class SnapshotCatalogAdapter:
         identifier_column, identifier_value = self._provenance_identifier(
             payload
         )
-        provenance = (CatalogProvenance(
+        provenance = self._row_provenance(payload, row, table)
+        payload = with_payload_provenance(payload, provenance)
+        return CatalogCandidate(
+            source_id=self.definition.row_key(
+                payload, f"{self.name}:{row.row_number}"
+            ),
+            ra_deg=row.ra_deg,
+            dec_deg=row.dec_deg,
+            epoch=self.candidate_epoch(payload),
+            payload=payload,
+            measurements=self.measurements(payload),
+            attributes=self.attributes(payload),
+            provenance=provenance,
+        )
+
+    def _row_provenance(
+        self,
+        payload: dict[str, object],
+        row: ReferenceRow,
+        table: ReferenceTable,
+    ) -> tuple[CatalogProvenance, ...]:
+        identifier_column, identifier_value = self._provenance_identifier(
+            payload
+        )
+        return (CatalogProvenance(
             service="local reference snapshot",
             catalog_id=self.snapshot_catalog,
             table_id=table.name,
@@ -270,19 +295,6 @@ class SnapshotCatalogAdapter:
             ),
             readme_url=vizier_readme_url(self.snapshot_catalog),
         ),)
-        payload = with_payload_provenance(payload, provenance)
-        return CatalogCandidate(
-            source_id=self.definition.row_key(
-                payload, f"{self.name}:{row.row_number}"
-            ),
-            ra_deg=row.ra_deg,
-            dec_deg=row.dec_deg,
-            epoch=self.candidate_epoch(payload),
-            payload=payload,
-            measurements=self.measurements(payload),
-            attributes=self.attributes(payload),
-            provenance=provenance,
-        )
 
     def _provenance_identifier(
         self,
@@ -409,28 +421,11 @@ class SnapshotCatalogAdapter:
                         ReferenceRow.stable_key == stable_key,
                     )
                 ))
-            identifier_column, identifier_value = (
-                self._provenance_identifier(enriched)
+            provenance = tuple(
+                item
+                for row, table in rows
+                for item in self._row_provenance(enriched, row, table)
             )
-            provenance = tuple(CatalogProvenance(
-                service="local reference snapshot",
-                catalog_id=self.snapshot_catalog,
-                table_id=table.name,
-                row_key=row.stable_key or f"row:{row.row_number}",
-                identifier_column=identifier_column,
-                identifier_value=identifier_value,
-                source_url=self.snapshot_source_url,
-                access_url=(
-                    vizier_entry_url(
-                        table.name,
-                        identifier_column,
-                        identifier_value,
-                    )
-                    if identifier_column and identifier_value
-                    else vizier_access_url(table.name)
-                ),
-                readme_url=vizier_readme_url(self.snapshot_catalog),
-            ) for row, table in rows)
             enriched = with_payload_provenance(enriched, provenance)
         return CatalogCandidate(
             source_id=self.definition.row_key(enriched, self.name),
@@ -876,6 +871,100 @@ class Koen10SnapshotAdapter(SnapshotCatalogAdapter):
         return tuple(values)
 
 
+class TldrPacsSnapshotAdapter(SnapshotCatalogAdapter):
+    """Published adopted PACS photometry with stand-alone product links."""
+
+    resolutions = {70: 5.6, 100: 6.8, 160: 11.4}
+    systematic_fractions = {70: 0.02, 100: 0.02, 160: 0.04}
+
+    def __init__(self, store: ReferenceStore):
+        super().__init__(store, TLDR_PACS_DEFINITION)
+
+    def _row_provenance(self, payload, row, table):
+        source_url = row_text(payload, "source_url")
+        return (CatalogProvenance(
+            service="TLDR PACS static publication",
+            catalog_id=self.snapshot_catalog,
+            table_id=table.name,
+            row_key=row.stable_key or f"row:{row.row_number}",
+            identifier_column="simbad_name",
+            identifier_value=row_text(payload, "simbad_name"),
+            source_url=self.snapshot_source_url,
+            access_url=source_url,
+        ),)
+
+    @staticmethod
+    def _photometry(payload):
+        try:
+            values = json.loads(row_text(payload, "photometry_json") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            return []
+        return values if isinstance(values, list) else []
+
+    def measurements(self, payload):
+        values = []
+        for row in self._photometry(payload):
+            if not isinstance(row, dict):
+                continue
+            wavelength = row_float(row, "wav")
+            flux = row_float(row, "final_flux")
+            if wavelength is None or flux is None:
+                continue
+            band_number = int(round(wavelength))
+            if band_number not in self.resolutions:
+                continue
+            obsids = [
+                str(value) for value in (row.get("obsids") or [])
+                if str(value).strip()
+            ]
+            cirrus = int(row_float(row, "cirrus_flag") or 0)
+            confusion = int(row_float(row, "confusion_flag") or 0)
+            offset = int(row_float(row, "large_offset_flag") or 0)
+            flagged = int(row_float(row, "n_flagged") or 0)
+            classification = int(row_float(row, "classification_flag") or 0)
+            quality = (
+                f"class:{classification};cirrus:{cirrus};confusion:{confusion};"
+                f"offset:{offset};checks:{flagged}"
+            )
+            provider_flagged = confusion > 0
+            values.append(MeasurementValue(
+                band=f"PACS{band_number}",
+                value=flux,
+                error=row_float(row, "final_flux_err") or 0.0,
+                systematic_error=(
+                    abs(flux) * self.systematic_fractions[band_number]
+                ),
+                unit="Jy",
+                bibcode=TLDR_PACS_BIBCODE,
+                quality=quality,
+                note1="ObsID:" + ",".join(dict.fromkeys(obsids)),
+                note2=f"Conf/Cirrus:{confusion}/{cirrus}",
+                resolution_major_arcsec=self.resolutions[band_number],
+                resolution_minor_arcsec=self.resolutions[band_number],
+                resolution_kind="instrument_psf_fwhm",
+                resolution_reference="Herschel PACS Observer's Manual",
+                blend_state="blended" if provider_flagged else "clear",
+                blend_reason="provider_flagged" if provider_flagged else None,
+            ))
+        return tuple(values)
+
+    def attributes(self, payload):
+        values = []
+        try:
+            obsids = json.loads(row_text(payload, "obsids_json") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            obsids = []
+        if isinstance(obsids, list) and obsids:
+            values.append(CatalogAttributeValue(
+                key="herschel_obsids",
+                value_text=",".join(str(value) for value in obsids),
+            ))
+        for key in ("catalogue_digest", "content_digest"):
+            value = row_text(payload, key)
+            if value:
+                values.append(CatalogAttributeValue(key=key, value_text=value))
+        return tuple(values)
+
 def snapshot_adapter(adapter: str, store: ReferenceStore) -> SnapshotCatalogAdapter:
     adapters = {
         "gaspar13": GasparSnapshotAdapter,
@@ -887,5 +976,6 @@ def snapshot_adapter(adapter: str, store: ReferenceStore) -> SnapshotCatalogAdap
         "ubvmeans": UbvMeansSnapshotAdapter,
         "paunzen15": Paunzen15SnapshotAdapter,
         "koen10": Koen10SnapshotAdapter,
+        "tldr_pacs": TldrPacsSnapshotAdapter,
     }
     return adapters[adapter](store)

@@ -10,6 +10,12 @@ max_age_days = 30
 # Direct provider coverage expected for every target. "all" is the default.
 providers = ["all"]
 
+# Optional local whole-catalog providers join the meaning of "all" only when
+# configured. Build this manifest with tldr_pacs/web/build.py using scope=all.
+# [catalogs.tldr_pacs]
+# manifest = "/srv/tldr-pacs/manifest.json"
+# base_url = "/herschel/"
+
 [export]
 # Canonical root containing one directory per SDF fitting group.
 # root = "/srv/sdb/seds/masters"

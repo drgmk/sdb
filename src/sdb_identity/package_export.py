@@ -25,6 +25,7 @@ from .export import (
 from .fitting_groups import fitting_group_report
 from .joint_fit import JointFitDefinition, write_joint_fit
 from .identity_manifest import write_identity_manifest
+from .external_resources import write_resource_manifest
 from .models.exports import ExportItem, ExportRun
 from .progress import NULL_PROGRESS, ProgressReporter
 from .samples.service import SampleService
@@ -267,6 +268,7 @@ class PackageExportService:
             joint_fit = None
             identities = None
             spectra = None
+            resources = None
             if not package_failed:
                 expected_rawphot_names = {
                     f"{observation.sdbid}-rawphot.txt"
@@ -308,6 +310,15 @@ class PackageExportService:
                         "path": str(identities_path.relative_to(output_dir)),
                         "sha256": self._sha256(identities_path),
                     }
+                    resource_path = write_resource_manifest(
+                        package_dir / "resources.yml",
+                        _package_external_resources(report, package),
+                    )
+                    if resource_path is not None:
+                        resources = {
+                            "path": str(resource_path.relative_to(output_dir)),
+                            "sha256": self._sha256(resource_path),
+                        }
                     with self.sessions() as session:
                         spectral_export = export_package_spectra(
                             session,
@@ -372,6 +383,7 @@ class PackageExportService:
                 "joint_fit": joint_fit,
                 "identities": identities,
                 "spectra": spectra,
+                "resources": resources,
             })
 
         failed = sum(item["status"] == "failed" for item in items)
@@ -691,6 +703,48 @@ def _package_observations(
             ),
         ))
     return tuple(observations)
+
+
+def _package_external_resources(
+    report: dict[str, object], package: _FitPackage,
+) -> list[dict[str, object]]:
+    """Merge measurement product links within their exported package scopes."""
+    measurements = {
+        row["measurement_id"]: row for row in report["measurements"]
+    }
+    merged: dict[tuple[str, str, str], dict[str, object]] = {}
+    for observation in package.observations:
+        for measurement_id in observation.measurement_ids:
+            measurement = measurements.get(measurement_id)
+            if measurement is None:
+                continue
+            for resource in measurement.get("external_resources") or []:
+                key = (
+                    str(resource["provider"]),
+                    str(resource["label"]),
+                    str(resource["url"]),
+                )
+                row = merged.setdefault(key, {
+                    "provider": key[0],
+                    "label": key[1],
+                    "url": key[2],
+                    "observation_ids": set(),
+                    "observation_sdbids": set(),
+                    "target_sdbids": set(),
+                })
+                row["observation_ids"].update(
+                    str(value) for value in resource.get("observation_ids") or []
+                )
+                row["observation_sdbids"].add(observation.sdbid)
+                row["target_sdbids"].update(
+                    observation.contributor_sdbids
+                )
+    return [{
+        **{key: value for key, value in row.items() if not isinstance(value, set)},
+        "observation_ids": sorted(row["observation_ids"]),
+        "observation_sdbids": sorted(row["observation_sdbids"]),
+        "target_sdbids": sorted(row["target_sdbids"]),
+    } for _key, row in sorted(merged.items())]
 
 
 def _package_directory_candidate(

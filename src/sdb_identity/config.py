@@ -37,13 +37,18 @@ class SdbConfig:
             raise ValueError("reference.providers must be an array of provider names")
         clean = tuple(dict.fromkeys(value.strip().lower() for value in configured))
         if not clean or clean == ("all",):
-            return available_values
+            return self._enabled_catalog_providers(available_values)
         if "all" in clean:
             raise ValueError("reference.providers may use 'all' only by itself")
         unknown = sorted(set(clean) - set(available_values))
         if unknown:
             raise ValueError(
                 f"unknown reference provider(s) in configuration: {', '.join(unknown)}"
+            )
+        if "tldr_pacs" in clean and self.tldr_pacs_manifest() is None:
+            raise ValueError(
+                "reference provider tldr_pacs requires "
+                "catalogs.tldr_pacs.manifest"
             )
         return clean
 
@@ -68,7 +73,7 @@ class SdbConfig:
             raise ValueError("catalog.providers must be an array of provider names")
         clean = tuple(dict.fromkeys(value.strip().lower() for value in configured))
         if not clean or clean == ("all",):
-            return available_values
+            return self._enabled_catalog_providers(available_values)
         if "all" in clean:
             raise ValueError("catalog.providers may use 'all' only by itself")
         unknown = sorted(set(clean) - set(available_values))
@@ -76,7 +81,51 @@ class SdbConfig:
             raise ValueError(
                 f"unknown catalog provider(s) in configuration: {', '.join(unknown)}"
             )
+        if "tldr_pacs" in clean and self.tldr_pacs_manifest() is None:
+            raise ValueError(
+                "catalog provider tldr_pacs requires "
+                "catalogs.tldr_pacs.manifest"
+            )
         return clean
+
+    def _enabled_catalog_providers(
+        self, available: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        """Expand ``all`` without enabling unconfigured local catalogues."""
+        return tuple(
+            provider for provider in available
+            if provider != "tldr_pacs" or self.tldr_pacs_manifest() is not None
+        )
+
+    def tldr_pacs_manifest(self) -> Path | None:
+        value = os.environ.get("SDB_TLDR_PACS_MANIFEST")
+        if value is None:
+            value = self.section("catalogs").get("tldr_pacs", {})
+            if not isinstance(value, dict):
+                raise ValueError("catalogs.tldr_pacs must be a table")
+            value = value.get("manifest")
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                "catalogs.tldr_pacs.manifest must be a non-empty path string"
+            )
+        return Path(value).expanduser()
+
+    def tldr_pacs_base_url(self) -> str | None:
+        value = os.environ.get("SDB_TLDR_PACS_BASE_URL")
+        if value is None:
+            section = self.section("catalogs").get("tldr_pacs", {})
+            if not isinstance(section, dict):
+                raise ValueError("catalogs.tldr_pacs must be a table")
+            value = section.get("base_url")
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                "catalogs.tldr_pacs.base_url must be a non-empty URL or mount path"
+            )
+        return value.strip()
 
     def export_root(self) -> Path | None:
         """Return the default canonical fit-package root, when configured."""

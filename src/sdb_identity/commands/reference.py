@@ -131,6 +131,7 @@ def run_reference_command(context: CliContext) -> int:
             with context.provider_output():
                 value = store.fetch(
                     args.adapter,
+                    client=_reference_client(context, args.adapter),
                     cache_path=(
                         None if args.no_cache else context.cache_database_path
                     ),
@@ -159,6 +160,12 @@ def run_reference_command(context: CliContext) -> int:
                     max_age_days=max_age_days,
                     check_only=args.check,
                     reporter=context.reporter,
+                    clients={
+                        provider: client
+                        for provider in providers
+                        if (client := _reference_client(context, provider))
+                        is not None
+                    },
                 )
             print(context.json(value, sort_keys=True))
         elif args.reference_command == "status":
@@ -215,6 +222,22 @@ def run_reference_command(context: CliContext) -> int:
         print(str(error), file=sys.stderr)
         return 2
     return 0
+
+
+def _reference_client(context: CliContext, adapter: str):
+    if adapter != "tldr_pacs":
+        return None
+    from ..reference.tldr_pacs import TldrPacsSnapshotClient
+
+    manifest = context.config.tldr_pacs_manifest()
+    if manifest is None:
+        raise ValueError(
+            "tldr_pacs requires [catalogs.tldr_pacs] manifest configuration"
+        )
+    return TldrPacsSnapshotClient(
+        manifest,
+        base_url=context.config.tldr_pacs_base_url(),
+    )
 
 
 def _snapshot(store, adapter: str):

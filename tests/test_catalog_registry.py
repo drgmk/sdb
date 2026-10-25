@@ -16,11 +16,12 @@ from tests.test_catalog import FakeCatalog, candidate, measurement
 
 
 def test_registry_covers_remote_and_snapshot_catalogs():
-    assert len(CATALOG_PROVIDERS) == 13
+    assert len(CATALOG_PROVIDERS) == 14
     assert REMOTE_CATALOG_PROVIDERS == ("2mass", "allwise", "gaia_dr3", "tycho2")
     assert set(SNAPSHOT_CATALOG_PROVIDERS) == {
         "gaspar13", "v70a", "iras_psc", "iras_fsc", "hip2", "tdsc",
         "ubvmeans", "paunzen15", "koen10",
+        "tldr_pacs",
     }
     assert CATALOG_PROVIDERS["tycho2"].science_tables == (
         "I/259/tyc2", "I/259/suppl_1",
@@ -59,13 +60,30 @@ def test_overview_combines_registry_with_reference_state(tmp_path):
     store.fetch("gaspar13", _GasparClient())
 
     report = catalog_overview(store)
-    assert report["provider_count"] == 13
+    assert report["provider_count"] == 14
     assert report["remote_count"] == 4
     assert report["snapshot_current_count"] == 1
     gaspar = next(row for row in report["providers"] if row["key"] == "gaspar13")
     assert gaspar["status"] == "current"
     assert gaspar["snapshot"]["row_count"] == 2
     assert gaspar["retained_tables"] == ["J/ApJ/768/25/refs"]
+
+
+def test_overview_distinguishes_optional_unconfigured_snapshot(tmp_path):
+    report = catalog_overview(
+        ReferenceStore(tmp_path / "reference.sqlite"),
+        enabled_providers=tuple(
+            key for key in CATALOG_PROVIDERS if key != "tldr_pacs"
+        ),
+    )
+
+    tldr = next(
+        row for row in report["providers"] if row["key"] == "tldr_pacs"
+    )
+    assert tldr["status"] == "unconfigured"
+    assert tldr["configured"] is False
+    assert report["snapshot_unconfigured_count"] == 1
+    assert report["snapshot_missing_count"] == 9
 
 
 def test_overview_distinguishes_stored_data_from_reference_state(

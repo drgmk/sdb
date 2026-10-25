@@ -7,10 +7,11 @@
     <span><strong>$remote_count</strong> queried on demand</span>
     <span><strong>$snapshot_current_count</strong> local snapshots</span>
     <span><strong>$snapshot_missing_count</strong> not in reference DB</span>
+    <span><strong>$snapshot_unconfigured_count</strong> optional/unconfigured</span>
     <span><strong>$stored_current_result_count</strong> stored current results</span>
     <span><strong>$stored_measurement_count</strong> stored measurements</span>
   </div>
-  <p class="muted">Reference database: <code>$reference_database</code>. A missing snapshot means it cannot be used for a new match from this configured file; catalog results and photometry already copied into the main SDB database remain available.</p>
+  <p class="muted">Reference database: <code>$reference_database</code>. A missing configured snapshot cannot be used for a new match; optional providers are only enabled when configured. Catalog results and photometry already copied into the main SDB database remain available.</p>
   <div class="catalog-overview" role="table" aria-label="Catalog providers">
     <div class="catalog-overview-header" role="row">
       <span role="columnheader">provider</span><span role="columnheader">catalog</span>

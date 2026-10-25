@@ -48,9 +48,13 @@ def run_update_command(context: CliContext) -> int:
     if args.chunk_size < 1:
         print("--chunk-size must be at least 1", file=sys.stderr)
         return 2
-    providers = tuple(
+    explicit_providers = tuple(
         value.strip() for value in args.providers.split(",") if value.strip()
-    ) or DEFAULT_PROVIDERS
+    )
+    providers = explicit_providers or (
+        "simbad",
+        *context.config.catalog_providers(DEFAULT_PROVIDERS[1:]),
+    )
     if args.offline and any(
         provider not in SNAPSHOT_CATALOG_PROVIDERS for provider in providers
     ):

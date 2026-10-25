@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 import re
 
@@ -44,6 +45,9 @@ KOEN10_CATALOG = "J/MNRAS/403/1949"
 KOEN10_MAIN_TABLE = f"{KOEN10_CATALOG}/ubvri"
 KOEN10_JHKL_TABLE = f"{KOEN10_CATALOG}/jhkl"
 KOEN10_BIBCODE = "2010MNRAS.403.1949K"
+TLDR_PACS_CATALOG = "TLDR/PACS"
+TLDR_PACS_MAIN_TABLE = f"{TLDR_PACS_CATALOG}/sources"
+TLDR_PACS_BIBCODE = "2026.HSA"
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,16 @@ class SnapshotCatalogDefinition:
 
     def identifiers(self, payload: dict[str, object]) -> tuple[str, ...]:
         result = self._base_identifiers(payload)
+        if self.adapter == "tldr_pacs":
+            try:
+                aliases = json.loads(row_text(payload, "aliases_json") or "[]")
+            except (TypeError, json.JSONDecodeError):
+                aliases = []
+            if isinstance(aliases, list):
+                result = tuple(dict.fromkeys((
+                    *result,
+                    *(str(value).strip() for value in aliases if str(value).strip()),
+                )))
         native = tuple(
             str(row.get("identifier") or "").strip()
             for row in payload.get("_sdb_native_identifiers", ())
@@ -429,6 +443,29 @@ KOEN10_DEFINITION = SnapshotCatalogDefinition(
     ),
 )
 
+TLDR_PACS_DEFINITION = SnapshotCatalogDefinition(
+    adapter="tldr_pacs",
+    catalog=TLDR_PACS_CATALOG,
+    main_table=TLDR_PACS_MAIN_TABLE,
+    primary_identifier="simbad_name",
+    key_columns=("source_key",),
+    identifier_columns=(
+        ("simbad_name", None),
+        ("simbad_main_id", None),
+    ),
+    ra_column="ra",
+    dec_column="de",
+    query_epoch=2011.0,
+    radius_arcsec=15.0,
+    bibliography=TLDR_PACS_BIBCODE,
+    band_wavelengths_micron=(
+        ("PACS70", 70.0),
+        ("PACS100", 100.0),
+        ("PACS160", 160.0),
+    ),
+    application_revision="manifest-v1",
+)
+
 SNAPSHOT_CATALOGS = {
     definition.adapter: definition
     for definition in (
@@ -436,5 +473,6 @@ SNAPSHOT_CATALOGS = {
         IRAS_PSC_DEFINITION, IRAS_FSC_DEFINITION,
         HIP2_DEFINITION, TDSC_DEFINITION,
         UBVMEANS_DEFINITION, PAUNZEN15_DEFINITION, KOEN10_DEFINITION,
+        TLDR_PACS_DEFINITION,
     )
 }

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .catalogs.policy import catalog_source_display_name
+from .external_resources import measurement_external_resources
 from .photometry.state import load_system_photometry_state
 from .models.catalogs import IrasBandSelection, IrasSourceFamily
 from .selection import TargetSelection, resolve_target_selection
@@ -121,6 +122,9 @@ def fitting_group_report(
         })
         eligibility_row = eligibility[measurement_id]
         iras_family = iras_family_by_detection.get(measurement.detection_id)
+        measurement_provenance = state.catalog_provenance.get(
+            measurement.detection_id, ()
+        )
         excluded = eligibility_row.excluded
         exclusion_basis = eligibility_row.basis
         fit_enabled = not excluded and bool(active_contributor_ids)
@@ -186,9 +190,13 @@ def fitting_group_report(
                 "source_url": provenance.source_url,
                 "access_url": provenance.access_url,
                 "readme_url": provenance.readme_url,
-            } for provenance in state.catalog_provenance.get(
-                measurement.detection_id, ()
-            )],
+            } for provenance in measurement_provenance],
+            "external_resources": list(measurement_external_resources(
+                measurement.provider,
+                measurement.band,
+                state.raw_payloads.get(measurement.raw_row_id),
+                measurement_provenance,
+            )),
             "band": measurement.band,
             "value": measurement.value,
             "error": measurement.error,

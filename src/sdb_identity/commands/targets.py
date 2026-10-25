@@ -146,7 +146,10 @@ def _run_add(context: CliContext) -> int:
                 value.strip() for value in args.providers.split(",") if value.strip()
             )
             if configured == ("all",):
-                providers = DEFAULT_PROVIDERS
+                providers = (
+                    "simbad",
+                    *context.config.catalog_providers(DEFAULT_PROVIDERS[1:]),
+                )
             elif "all" in configured:
                 raise ValueError("--providers may use all only by itself")
             elif configured:

@@ -201,7 +201,7 @@ def test_catalog_overview_routes_are_structured_and_expandable(session_factory):
 
     response = client.get("/api/catalogs")
     assert response.status_code == 200
-    assert response.json()["provider_count"] == 13
+    assert response.json()["provider_count"] == 14
     assert response.json()["remote_count"] == 4
     assert response.json()["stored_current_result_count"] == 0
     assert response.json()["stored_measurement_count"] == 0

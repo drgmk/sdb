@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 
 from astropy.table import Table
@@ -7,6 +8,7 @@ from sqlalchemy import select, text
 import yaml
 
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
+from sdb_identity.catalogs.provenance import CatalogProvenance
 from sdb_identity.catalogs.types import MeasurementValue
 from sdb_identity.cli import main
 from sdb_identity.models.catalogs import NormalizedMeasurement
@@ -129,6 +131,75 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     assert run.status == "completed"
     assert item.status == "exported"
     assert tuple(summary) == (1, 1, 0)
+
+
+def test_package_export_writes_external_product_resources(
+    session_factory, tmp_path,
+):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10, dec_deg=-20)
+    )
+    source_url = (
+        "https://example.test/herschel/sources/"
+        "fc3755ab62e1cd75d365648b.html"
+    )
+    tldr_candidate = replace(
+        candidate(
+            source_id="fc3755ab62e1cd75d365648b",
+            measurements=(MeasurementValue(
+                "PACS70", 0.54, 0.02, unit="Jy",
+            ),),
+        ),
+        payload={
+            "source_key": "fc3755ab62e1cd75d365648b",
+            "photometry_json": json.dumps([{
+                "wav": 70,
+                "obsids": ["1342223848", "1342223850"],
+            }]),
+        },
+        provenance=(CatalogProvenance(
+            service="tldr_pacs",
+            catalog_id="TLDR/PACS",
+            access_url=source_url,
+        ),),
+    )
+    CatalogAcquisitionService(session_factory, {
+        "tldr_pacs": FakeCatalog(
+            [tldr_candidate],
+            name="tldr_pacs",
+            release="TLDR/PACS@test",
+        ),
+    }).refresh(target.target_id, "tldr_pacs")
+    samples = SampleService(session_factory)
+    samples.create("herschel")
+    samples.add("herschel", target.target_id, actor="test", reason="selected")
+
+    result = PackageExportService(session_factory).export(
+        tmp_path, sample="herschel",
+    )
+
+    package_dir = tmp_path / target.sdbid
+    resources = yaml.safe_load(
+        (package_dir / "resources.yml").read_text(encoding="utf-8")
+    )
+    assert resources == {
+        "version": 1,
+        "resources": [{
+            "provider": "tldr_pacs",
+            "label": "Herschel/PACS images",
+            "url": source_url,
+            "observation_ids": ["1342223848", "1342223850"],
+            "observation_sdbids": [target.sdbid],
+            "target_sdbids": [target.sdbid],
+        }],
+    }
+    manifest = json.loads(
+        (tmp_path / f"export-{result.run_id}-manifest.json").read_text()
+    )
+    assert manifest["packages"][0]["resources"]["path"] == (
+        f"{target.sdbid}/resources.yml"
+    )
+    assert len(manifest["packages"][0]["resources"]["sha256"]) == 64
 
 
 def test_package_export_incremental_rerun_skips_verified_output(

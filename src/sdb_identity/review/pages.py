@@ -264,13 +264,19 @@ def render_catalogs_page(
             "remote": "on demand",
             "current": "available",
             "missing": "not loaded",
+            "unconfigured": "not configured",
         }.get(provider["status"], provider["status"])
+        catalog_label = f"<code>{_e(provider['catalog'])}</code>"
+        if provider.get("catalog_url"):
+            catalog_label = (
+                f"<a href='{_e(provider['catalog_url'])}' target='_blank' "
+                f"rel='noopener'>{catalog_label}</a>"
+            )
         rows.append(
             f"<details class='catalog-provider'><summary class='catalog-provider-summary'>"
             f"<span class='catalog-provider-name'><strong>{_e(provider['display_name'])}</strong> "
             f"<code>{_e(provider['key'])}</code></span>"
-            f"<span class='catalog-catalog'><a href='{_e(provider['vizier_url'])}' "
-            f"target='_blank' rel='noopener'><code>{_e(provider['catalog'])}</code></a></span>"
+            f"<span class='catalog-catalog'>{catalog_label}</span>"
             f"<span class='catalog-access'>{_e(access)}</span>"
             f"<span class='catalog-bands'>{_e(bands)}</span>"
             f"<span class='catalog-local-state catalog-status-{_e(provider['status'])}'>"
@@ -287,6 +293,7 @@ def render_catalogs_page(
         remote_count=report["remote_count"],
         snapshot_current_count=report["snapshot_current_count"],
         snapshot_missing_count=report["snapshot_missing_count"],
+        snapshot_unconfigured_count=report["snapshot_unconfigured_count"],
         stored_current_result_count=f"{report['stored_current_result_count']:,}",
         stored_measurement_count=f"{report['stored_measurement_count']:,}",
         reference_database=(

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 def catalog_overview(
     reference_store: ReferenceStore | None = None,
     session_factory: sessionmaker[Session] | None = None,
+    enabled_providers: tuple[str, ...] | None = None,
 ) -> dict[str, object]:
     """Describe provider policy, reference availability, and stored SDB data.
 
@@ -29,14 +30,19 @@ def catalog_overview(
     were the same thing.
     """
     stored = _stored_catalog_state(session_factory)
+    enabled = None if enabled_providers is None else set(enabled_providers)
     providers = []
     for definition in CATALOG_PROVIDERS.values():
         row = asdict(definition)
+        row["configured"] = enabled is None or definition.key in enabled
         row["bands"] = [
             {"name": name, "wavelength_micron": wavelength}
             for name, wavelength in definition.bands
         ]
-        row["vizier_url"] = vizier_access_url(definition.catalog)
+        row["catalog_url"] = (
+            None if definition.key == "tldr_pacs"
+            else vizier_access_url(definition.catalog)
+        )
         row["snapshot"] = None
         row["status"] = "remote"
         row["retained_tables"] = []
@@ -46,7 +52,9 @@ def catalog_overview(
             "releases": [],
         })
         if definition.is_snapshot:
-            row["status"] = "missing"
+            row["status"] = (
+                "missing" if row["configured"] else "unconfigured"
+            )
             if reference_store is not None:
                 snapshot = reference_store.current_snapshot(definition.key)
                 if snapshot is not None:
@@ -54,7 +62,9 @@ def catalog_overview(
                         snapshot.id, adapter=definition.key,
                     )
                     science = set(definition.science_tables)
-                    row["status"] = "current"
+                    row["status"] = (
+                        "current" if row["configured"] else "unconfigured"
+                    )
                     row["snapshot"] = {
                         "content_sha256": snapshot.content_sha256,
                         "source_url": snapshot.source_url,
@@ -70,6 +80,8 @@ def catalog_overview(
                             for table in tables
                         ],
                     }
+                    if definition.key == "tldr_pacs":
+                        row["catalog_url"] = snapshot.source_url
                     row["retained_tables"] = [
                         table["name"] for table in tables
                         if table["name"] not in science
@@ -80,6 +92,9 @@ def catalog_overview(
         "remote_count": sum(row["status"] == "remote" for row in providers),
         "snapshot_current_count": sum(row["status"] == "current" for row in providers),
         "snapshot_missing_count": sum(row["status"] == "missing" for row in providers),
+        "snapshot_unconfigured_count": sum(
+            row["status"] == "unconfigured" for row in providers
+        ),
         "reference_database": (
             None if reference_store is None else str(reference_store.path)
         ),

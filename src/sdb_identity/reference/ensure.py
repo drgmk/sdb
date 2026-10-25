@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from ..progress import NULL_PROGRESS, ProgressReporter
 
@@ -18,12 +18,14 @@ def ensure_reference_snapshots(
     check_only: bool = False,
     now: datetime | None = None,
     reporter: ProgressReporter | None = None,
+    clients: Mapping[str, Any] | None = None,
 ) -> dict[str, object]:
     if max_age_days <= 0:
         raise ValueError("max_age_days must be positive")
     current_time = now or datetime.now(timezone.utc)
     cutoff = current_time - timedelta(days=max_age_days)
     reporter = reporter or NULL_PROGRESS
+    clients = clients or {}
     rows = []
     for provider in providers:
         snapshot = store.current_snapshot(provider)
@@ -46,12 +48,14 @@ def ensure_reference_snapshots(
         }
         if state != "current" and not check_only:
             reporter.step(f"{provider}: {state}; fetching reference snapshot")
-            result = store.fetch(
-                provider,
-                cache_path=cache_path,
-                refresh_cache=state == "stale",
-                reporter=reporter,
-            )
+            fetch_kwargs = {
+                "cache_path": cache_path,
+                "refresh_cache": state == "stale",
+                "reporter": reporter,
+            }
+            if provider in clients:
+                fetch_kwargs["client"] = clients[provider]
+            result = store.fetch(provider, **fetch_kwargs)
             row.update({
                 "action": "checked" if result.unchanged else "fetched",
                 "snapshot_id": result.snapshot_id,

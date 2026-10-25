@@ -123,6 +123,7 @@ _SNAPSHOT_NAMES = {
     "ubvmeans": "UBV Mean Photometry",
     "paunzen15": "Paunzen et al. 2015",
     "koen10": "Koen et al. 2010",
+    "tldr_pacs": "TLDR Herschel/PACS",
 }
 
 _SNAPSHOT_COMPONENT_POLICY = {
@@ -131,11 +132,19 @@ _SNAPSHOT_COMPONENT_POLICY = {
     "ubvmeans": "m_LID distinguishes component and combined-system photometry.",
     "iras_psc": "System-scale position does not identify a component.",
     "iras_fsc": "System-scale position does not identify a component.",
+    "tldr_pacs": (
+        "SIMBAD aliases identify the fitted source; stored PACS resolution "
+        "determines whether photometry is component or system scale."
+    ),
 }
 
 _SNAPSHOT_CAVEATS = {
     "gaspar13": ("Reference codes link science rows to the retained refs table.",),
     "tdsc": ("Science rows may come from either I/276/catalog or I/276/supplem.",),
+    "tldr_pacs": (
+        "Optional local provider; requires a full static-publication manifest.",
+        "Absolute PACS calibration uncertainty is added during normalization.",
+    ),
 }
 
 

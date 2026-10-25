@@ -324,6 +324,8 @@ class ReferenceStore:
             if definition.catalog in CdsBulkSnapshotClient.files
             else AstroquerySnapshotClient()
         )
+        if getattr(client, "local", False):
+            cache_path = None
         provider = getattr(client, "provider", "vizier")
         try:
             if cache_path is None:
@@ -435,6 +437,7 @@ class ReferenceStore:
                     ReferenceSnapshot.id != existing.id,
                 ).values(is_current=False))
                 existing.is_current = True
+                existing.retrieved_at = utcnow()
                 count = sum(item["row_count"] for item in self.describe(existing.id))
                 return SnapshotResult(
                     existing.id, definition.catalog, digest, len(serialized), count, True
