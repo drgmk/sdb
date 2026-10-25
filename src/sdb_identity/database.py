@@ -34,6 +34,14 @@ def init_database(path: str | Path, revision: str = "head") -> None:
     path = Path(path).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+    migration_root = Path(__file__).parent / "migrations"
+    config.set_main_option("script_location", str(migration_root))
+    # This project periodically consolidates its development-only migration
+    # history.  Use a named current directory so migration modules left by an
+    # older non-editable pip install cannot become a second Alembic head.
+    config.set_main_option(
+        "version_locations", str(migration_root / "revisions")
+    )
+    config.set_main_option("path_separator", "os")
     config.set_main_option("sqlalchemy.url", _url(path))
     command.upgrade(config, revision)
