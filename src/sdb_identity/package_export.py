@@ -618,6 +618,8 @@ def _exported_sample_views(
                 if sample.sample_date is not None else None
             ),
             "note": sample.note,
+            "owner_username": sample.owner_username,
+            "visibility": sample.visibility,
             "sdbids": members,
         })
     return views

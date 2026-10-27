@@ -9,7 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..decisions import DecisionContext
-from ..models.samples import Sample, SampleMembershipAction
+from ..models.access import User
+from ..models.samples import Sample, SampleGrant, SampleMembershipAction
 from ..models.identity import Target
 from ..targets import resolve_target
 
@@ -20,7 +21,39 @@ class SampleSummary:
     name: str
     sample_date: date | None
     note: str | None
+    owner_username: str | None
+    visibility: str
     member_count: int
+
+
+def sample_references(path: str | Path) -> tuple[str, ...]:
+    """Read one-per-line text or the established CSV/TSV sample format."""
+
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix.lower() not in {".csv", ".tsv"}:
+        values = tuple(
+            line.strip() for line in text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+        if not values:
+            raise ValueError("sample file contains no target identifiers")
+        return values
+    delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+    rows = list(csv.DictReader(text.splitlines(), delimiter=delimiter))
+    references = []
+    for number, row in enumerate(rows, start=2):
+        reference = next((
+            str(row.get(key) or "").strip()
+            for key in ("target", "sdbid", "name")
+            if str(row.get(key) or "").strip()
+        ), "")
+        if not reference:
+            raise ValueError(f"row {number} has no target, sdbid, or name")
+        references.append(reference)
+    if not references:
+        raise ValueError("sample file contains no target identifiers")
+    return tuple(references)
 
 
 class SampleService:
@@ -29,14 +62,22 @@ class SampleService:
 
     def create(
         self, name: str, *, sample_date: str | date | None = None,
-        note: str | None = None,
+        note: str | None = None, owner_username: str | None = None,
+        visibility: str = "private",
     ) -> Sample:
         clean = self._name(name)
         parsed_date = self._date(sample_date)
         with self.sessions.begin() as session:
             if session.scalar(select(Sample.id).where(Sample.name == clean)):
                 raise ValueError(f"sample already exists: {clean}")
-            value = Sample(name=clean, sample_date=parsed_date, note=self._note(note))
+            owner = self._owner(session, owner_username)
+            value = Sample(
+                name=clean,
+                sample_date=parsed_date,
+                note=self._note(note),
+                owner_username=owner,
+                visibility=self._visibility(visibility),
+            )
             session.add(value)
             session.flush()
             return value
@@ -52,6 +93,52 @@ class SampleService:
             sample.updated_at = datetime.now(timezone.utc)
             session.flush()
             return sample
+
+    def set_access(
+        self, name: str, *, owner_username: str | None,
+        visibility: str,
+    ) -> Sample:
+        with self.sessions.begin() as session:
+            sample = self._sample(session, name)
+            sample.owner_username = self._owner(session, owner_username)
+            sample.visibility = self._visibility(visibility)
+            sample.updated_at = datetime.now(timezone.utc)
+            session.flush()
+            return sample
+
+    def grant(self, name: str, username: str) -> SampleGrant:
+        with self.sessions.begin() as session:
+            sample = self._sample(session, name)
+            user = self._required_user(session, username)
+            key = (sample.id, user.username)
+            if session.get(SampleGrant, key) is not None:
+                raise ValueError(
+                    f"{user.username} already has access to sample {sample.name}"
+                )
+            value = SampleGrant(sample_id=sample.id, username=user.username)
+            session.add(value)
+            session.flush()
+            return value
+
+    def revoke(self, name: str, username: str) -> None:
+        with self.sessions.begin() as session:
+            sample = self._sample(session, name)
+            clean = str(username or "").strip()
+            value = session.get(SampleGrant, (sample.id, clean))
+            if value is None:
+                raise KeyError(
+                    f"sample access grant not found: {sample.name}: {clean}"
+                )
+            session.delete(value)
+
+    def grants(self, name: str) -> list[str]:
+        with self.sessions() as session:
+            sample = self._sample(session, name)
+            return list(session.scalars(
+                select(SampleGrant.username)
+                .where(SampleGrant.sample_id == sample.id)
+                .order_by(SampleGrant.username)
+            ))
 
     def list(self) -> list[SampleSummary]:
         with self.sessions() as session:
@@ -72,6 +159,7 @@ class SampleService:
             return [
                 SampleSummary(
                     value.id, value.name, value.sample_date, value.note,
+                    value.owner_username, value.visibility,
                     counts.get(value.id, 0),
                 )
                 for value in session.scalars(select(Sample).order_by(Sample.name))
@@ -117,19 +205,25 @@ class SampleService:
         actor: str | None, reason: str | None = None,
     ) -> dict[str, int]:
         path = Path(path)
-        text = path.read_text(encoding="utf-8-sig")
-        delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
-        rows = list(csv.DictReader(text.splitlines(), delimiter=delimiter))
-        references = []
-        for number, row in enumerate(rows, start=2):
-            reference = next((
-                str(row.get(key) or "").strip()
-                for key in ("target", "sdbid", "name")
-                if str(row.get(key) or "").strip()
-            ), "")
-            if not reference:
-                raise ValueError(f"row {number} has no target, sdbid, or name")
-            references.append(reference)
+        references = sample_references(path)
+        result = self.add_many(
+            name, references, actor=actor, reason=reason,
+            suggested_reason=(
+                f"Imported members into sample {self._name(name)} from {path.name}"
+            ),
+        )
+        return {"rows": len(references), **result}
+
+    def add_many(
+        self, name: str, target_references, *, actor: str | None,
+        reason: str | None = None, suggested_reason: str | None = None,
+    ) -> dict[str, int]:
+        references = tuple(dict.fromkeys(
+            str(value).strip() for value in target_references
+            if str(value).strip()
+        ))
+        if not references:
+            raise ValueError("at least one target is required")
         with self.sessions.begin() as session:
             sample = self._sample(session, name)
             targets = []
@@ -141,9 +235,9 @@ class SampleService:
             decision = DecisionContext.resolve(
                 actor=actor,
                 reason=reason,
-                suggested_reason=(
+                suggested_reason=suggested_reason or (
                     f"Imported {len({target.id for target in targets})} "
-                    f"members into sample {sample.name} from {path.name}"
+                    f"members into sample {sample.name}"
                 ),
             )
             added = skipped = 0
@@ -157,7 +251,7 @@ class SampleService:
                     actor=decision.actor, reason=decision.reason,
                 ))
                 added += 1
-            return {"rows": len(rows), "added": added, "skipped": skipped}
+            return {"added": added, "skipped": skipped}
 
     def _action(self, name, target_reference, action, *, actor, reason):
         with self.sessions.begin() as session:
@@ -230,3 +324,28 @@ class SampleService:
             return None
         clean = str(value).strip()
         return clean or None
+
+    @staticmethod
+    def _visibility(value: str) -> str:
+        clean = str(value or "").strip().lower()
+        if clean not in {"private", "public"}:
+            raise ValueError("sample visibility must be private or public")
+        return clean
+
+    @staticmethod
+    def _required_user(session: Session, username: str) -> User:
+        clean = str(username or "").strip()
+        if not clean:
+            raise ValueError("username is required")
+        user = session.get(User, clean)
+        if user is None:
+            raise KeyError(f"user not found: {clean}")
+        if user.disabled:
+            raise ValueError(f"user is disabled: {clean}")
+        return user
+
+    @classmethod
+    def _owner(cls, session: Session, username: str | None) -> str | None:
+        if username is None or not str(username).strip():
+            return None
+        return cls._required_user(session, username).username

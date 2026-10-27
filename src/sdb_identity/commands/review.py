@@ -75,12 +75,12 @@ def register_review_parsers(commands, add_parser) -> None:
         help="trusted reverse-proxy header containing the authenticated user",
     )
     review.add_argument(
-        "--auth-group-file",
-        help="Apache-style group file used to authorize review administrators",
+        "--auth-session-secret-file",
+        help="shared SDF/SDB signed-session secret file (at least 32 bytes)",
     )
     review.add_argument(
-        "--auth-admin-group", default="admin",
-        help="group allowed to use the review application (default: admin)",
+        "--auth-login-url", default="/auth/login",
+        help="login URL used when a review browser has no signed session",
     )
     view = add_parser(
         commands,
@@ -153,6 +153,7 @@ def _run_review_server(context: CliContext) -> int:
     from ..reference.store import ReferenceStore
     from ..package_export import PackageExportService
     from ..review.app import serve_review_ui
+    from ..review.auth import read_session_secret
     from ..update import DEFAULT_PROVIDERS, REMOTE_CATALOGS
 
     args = context.args
@@ -189,6 +190,10 @@ def _run_review_server(context: CliContext) -> int:
             )
         asset_root = context.config.asset_root()
         export_root = context.config.export_root()
+        auth_session_secret = (
+            None if args.auth_session_secret_file is None
+            else read_session_secret(args.auth_session_secret_file)
+        )
         serve_review_ui(
             sessions,
             sample=args.sample,
@@ -214,8 +219,8 @@ def _run_review_server(context: CliContext) -> int:
             base_path=args.base_path,
             sdf_base_url=args.sdf_base_url,
             auth_user_header=args.auth_user_header,
-            auth_group_file=args.auth_group_file,
-            auth_admin_group=args.auth_admin_group,
+            auth_session_secret=auth_session_secret,
+            auth_login_url=args.auth_login_url,
             export_service=(
                 None if export_root is None else PackageExportService(
                     sessions, workers=1, asset_root=asset_root,

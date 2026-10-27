@@ -6,11 +6,14 @@ import pytest
 from sqlalchemy import func, select, text
 
 from sdb_identity.cli import main
+from sdb_identity.access import UserService
 from sdb_identity.database import make_session_factory
 from sdb_identity.dirty import pending_export_targets
 from sdb_identity.models.samples import SampleMembershipAction
 from sdb_identity.samples.service import SampleService
+from sdb_identity.samples.acquisition import SampleAcquisitionService
 from sdb_identity.service import AddRequest, IdentityService
+from sdb_identity.target_import import TargetImportItem, TargetImportResult
 
 
 def _targets(session_factory):
@@ -36,6 +39,101 @@ def test_samples_group_targets_many_to_many_with_metadata(session_factory):
     assert summaries["nearby"].sample_date.isoformat() == "2026-07-06"
     assert summaries["nearby"].note == "Initial sample"
     assert [target.id for target in samples.members("follow-up")] == [first.target_id]
+
+
+def test_sample_owner_visibility_and_explicit_grants(session_factory):
+    users = UserService(session_factory)
+    users.add("owner@example.com")
+    users.add("reader@example.com")
+    samples = SampleService(session_factory)
+
+    sample = samples.create(
+        "private-list",
+        owner_username="owner@example.com",
+        visibility="private",
+    )
+    assert sample.owner_username == "owner@example.com"
+    assert sample.visibility == "private"
+
+    grant = samples.grant("private-list", "reader@example.com")
+    assert grant.username == "reader@example.com"
+    assert samples.grants("private-list") == ["reader@example.com"]
+
+    samples.revoke("private-list", "reader@example.com")
+    assert samples.grants("private-list") == []
+
+    changed = samples.set_access(
+        "private-list",
+        owner_username="owner@example.com",
+        visibility="public",
+    )
+    assert changed.visibility == "public"
+
+
+def test_sample_owner_must_be_an_enabled_registered_user(session_factory):
+    users = UserService(session_factory)
+    users.add("disabled@example.com")
+    users.set_disabled("disabled@example.com", True)
+    samples = SampleService(session_factory)
+
+    with pytest.raises(KeyError, match="user not found"):
+        samples.create("missing-owner", owner_username="missing@example.com")
+    with pytest.raises(ValueError, match="user is disabled"):
+        samples.create("disabled-owner", owner_username="disabled@example.com")
+
+
+def test_sample_acquisition_creates_owned_sample_and_adds_successes(
+    session_factory,
+):
+    target, _ = _targets(session_factory)
+    UserService(session_factory).add("alice@example.com")
+
+    class FakeImporter:
+        def import_many(self, names, *, providers, command):
+            assert tuple(names) == ("HD 123", "missing")
+            assert tuple(providers) == ("simbad", "2mass")
+            return TargetImportResult(
+                requested_count=2,
+                succeeded_count=1,
+                created_count=0,
+                existing_count=1,
+                failed_count=1,
+                providers=("simbad", "2mass"),
+                items=(
+                    TargetImportItem(
+                        requested_name="HD 123",
+                        status="existing",
+                        target_id=target.target_id,
+                        sdbid=target.sdbid,
+                    ),
+                    TargetImportItem(
+                        requested_name="missing",
+                        status="failed",
+                        error="not found",
+                    ),
+                ),
+                update_summary=None,
+                hierarchy_matches=(),
+            )
+
+    result = SampleAcquisitionService(
+        session_factory, FakeImporter(),
+    ).acquire(
+        "alice-list",
+        ("HD 123", "missing"),
+        owner_username="alice@example.com",
+        providers=("simbad", "2mass"),
+        actor="alice@example.com",
+    )
+
+    assert result.created_sample is True
+    assert result.added_members == 1
+    assert result.failed_count == 1
+    summary = {value.name: value for value in SampleService(session_factory).list()}
+    assert summary["alice-list"].owner_username == "alice@example.com"
+    assert [value.sdbid for value in SampleService(session_factory).members(
+        "alice-list"
+    )] == [target.sdbid]
 
 
 def test_membership_removal_and_readdition_preserve_history(session_factory):

@@ -24,6 +24,7 @@ from .commands.samples import register_sample_parser, run_sample_command
 from .commands.spectra import register_spectra_parser, run_spectra_command
 from .commands.targets import TARGET_COMMANDS, register_target_parsers, run_target_command
 from .commands.update import register_update_parser, run_update_command
+from .commands.users import register_user_parser, run_user_command
 from .database import init_database, make_session_factory
 from .decisions import configured_actor
 
@@ -129,6 +130,7 @@ def parser() -> argparse.ArgumentParser:
     register_sample_parser(
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
     )
+    register_user_parser(commands, _add_parser)
     register_batch_parsers(commands, _add_parser)
     register_photometry_parser(
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
@@ -192,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_hierarchy_command(context)
     if args.command == "sample":
         return run_sample_command(context)
+    if args.command == "user":
+        return run_user_command(context)
     if args.command == "photometry":
         return run_photometry_command(context)
     if args.command == "dataset":

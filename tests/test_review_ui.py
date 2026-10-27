@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
 from sdb_identity.catalogs.adapters.allwise import AllWiseAdapter
+from sdb_identity.access import UserService
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
 from sdb_identity.catalogs.types import CatalogCandidate, MeasurementValue
 from sdb_identity.cli import main, parser
@@ -1134,7 +1135,7 @@ def test_review_serve_accepts_actor_preset():
         "review", "serve", "--sample", "rehearsal", "--actor", "Grant",
         "--base-path", "/review", "--sdf-base-url", "",
         "--auth-user-header", "X-SDF-User",
-        "--auth-group-file", "/srv/sdb/.htgroup",
+        "--auth-session-secret-file", "/srv/sdb/session-secret",
     ])
 
     assert args.actor == "Grant"
@@ -1149,8 +1150,9 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     target = IdentityService(session_factory).add(
         AddRequest(ra_deg=10.0, dec_deg=-20.0)
     )
-    groups = tmp_path / ".htgroup"
-    groups.write_text("admin: grant\nreaders: alice\n", encoding="utf-8")
+    users = UserService(session_factory)
+    users.add("grant", admin=True)
+    users.add("alice")
     export_calls = []
 
     class FakeExportService:
@@ -1175,13 +1177,15 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
         base_path="/review",
         sdf_base_url="",
         auth_user_header="X-SDF-User",
-        auth_group_file=groups,
+        auth_session_secret=b"a-shared-session-secret-with-32-bytes",
         csrf_token="test-token",
         export_service=FakeExportService(),
         export_root=tmp_path / "export",
     ))
 
-    assert client.get("/").status_code == 401
+    login = client.get("/", follow_redirects=False)
+    assert login.status_code == 303
+    assert login.headers["location"].startswith("/auth/login?next=")
     assert client.get("/", headers={"X-SDF-User": "alice"}).status_code == 403
 
     headers = {"X-SDF-User": "grant"}

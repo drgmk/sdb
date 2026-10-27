@@ -16,6 +16,12 @@ class Sample(Base):
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    owner_username: Mapped[str | None] = mapped_column(
+        ForeignKey("users.username"), nullable=True, index=True,
+    )
+    visibility: Mapped[str] = mapped_column(
+        String(10), default="private", nullable=False,
+    )
 
 
 class SampleMembershipAction(AuditedActionMixin, Base):
@@ -24,3 +30,17 @@ class SampleMembershipAction(AuditedActionMixin, Base):
     sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id"), nullable=False, index=True)
     target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"), nullable=False, index=True)
     action: Mapped[str] = mapped_column(String(10), nullable=False)
+
+
+class SampleGrant(Base):
+    __tablename__ = "sample_grants"
+
+    sample_id: Mapped[int] = mapped_column(
+        ForeignKey("samples.id"), primary_key=True,
+    )
+    username: Mapped[str] = mapped_column(
+        ForeignKey("users.username"), primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False,
+    )

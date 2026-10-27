@@ -6,6 +6,7 @@ import threading
 import webbrowser
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote
 from uuid import uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -27,8 +28,8 @@ def create_review_app(
     base_path: str = "",
     sdf_base_url: str | None = None,
     auth_user_header: str | None = None,
-    auth_group_file: str | Path | None = None,
-    auth_admin_group: str = "admin",
+    auth_session_secret: bytes | str | None = None,
+    auth_login_url: str = "/auth/login",
     csrf_token: str | None = None,
     export_service: object | None = None,
     export_root: str | Path | None = None,
@@ -47,17 +48,17 @@ def create_review_app(
     from .dashboard_cache import ReviewDashboardCache
     from .export_jobs import ReviewExportQueue
 
-    if bool(auth_user_header) != bool(auth_group_file):
+    if bool(auth_user_header) != bool(auth_session_secret):
         raise ValueError(
-            "review authentication requires both user header and group file"
+            "review authentication requires both user header and session secret"
         )
     authorizer = (
         ReviewAuthorizer(
+            session_factory=session_factory,
             user_header=str(auth_user_header),
-            group_file=auth_group_file,
-            admin_group=auth_admin_group,
+            session_secret=auth_session_secret,
         )
-        if auth_user_header and auth_group_file else None
+        if auth_user_header and auth_session_secret else None
     )
     app = FastAPI(title="SDB review", docs_url=None, redoc_url=None)
     export_root_path = (
@@ -106,13 +107,25 @@ def create_review_app(
         app.router.add_event_handler("shutdown", export_queue.close)
 
     if authorizer is not None:
-        from fastapi.responses import JSONResponse
+        from fastapi.responses import JSONResponse, RedirectResponse
 
         @app.middleware("http")
         async def authenticate_review_request(request, call_next):
             try:
                 authorizer.principal(request.headers)
             except PermissionError as error:
+                if (
+                    request.method == "GET"
+                    and "authentication" in str(error)
+                ):
+                    destination = request.url.path
+                    if request.url.query:
+                        destination += "?" + request.url.query
+                    return RedirectResponse(
+                        str(auth_login_url).rstrip("?")
+                        + "?next=" + quote(destination, safe=""),
+                        status_code=303,
+                    )
                 return JSONResponse(
                     {"detail": str(error)},
                     status_code=(
@@ -151,8 +164,8 @@ def serve_review_ui(
     base_path: str = "",
     sdf_base_url: str | None = None,
     auth_user_header: str | None = None,
-    auth_group_file: str | Path | None = None,
-    auth_admin_group: str = "admin",
+    auth_session_secret: bytes | str | None = None,
+    auth_login_url: str = "/auth/login",
     export_service: object | None = None,
     export_root: str | Path | None = None,
 ) -> None:
@@ -180,8 +193,8 @@ def serve_review_ui(
         base_path=base_path,
         sdf_base_url=sdf_base_url,
         auth_user_header=auth_user_header,
-        auth_group_file=auth_group_file,
-        auth_admin_group=auth_admin_group,
+        auth_session_secret=auth_session_secret,
+        auth_login_url=auth_login_url,
         export_service=export_service,
         export_root=export_root,
     )

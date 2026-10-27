@@ -8,7 +8,7 @@ from sdb_identity.database import init_database, make_engine
 from sdb_identity.models import Base
 
 
-CURRENT_REVISION = "0007_spectrum_run_observations"
+CURRENT_REVISION = "0008_application_access"
 
 CURRENT_VIEWS = {
     "alma_archive_status",
@@ -93,7 +93,7 @@ def test_baseline_matches_model_columns_indexes_and_foreign_keys(tmp_path):
                 column["name"],
                 str(column["type"]),
                 column["nullable"],
-                column["primary_key"],
+                    bool(column["primary_key"]),
             )
             for column in inspector.get_columns(name)
         ] == [

@@ -34,6 +34,10 @@ def register_sample_parser(
     create.add_argument("name")
     create.add_argument("--date")
     create.add_argument("--note")
+    create.add_argument("--owner")
+    create.add_argument(
+        "--visibility", choices=("private", "public"), default="private",
+    )
     set_metadata = add_parser(
         subcommands,
         "set",
@@ -44,6 +48,35 @@ def register_sample_parser(
     set_metadata.add_argument("name")
     set_metadata.add_argument("--date")
     set_metadata.add_argument("--note")
+    set_access = add_parser(
+        subcommands,
+        "set-access",
+        "Set a sample owner and public/private visibility.",
+        "Private samples are visible to their owner, explicit grantees, and "
+        "administrators. An empty owner leaves a legacy/admin-managed sample.",
+    )
+    set_access.add_argument("name")
+    set_access.add_argument("--owner")
+    set_access.add_argument(
+        "--visibility", choices=("private", "public"), required=True,
+    )
+    for action in ("share", "unshare"):
+        command = add_parser(
+            subcommands,
+            action,
+            f"{'Grant' if action == 'share' else 'Remove'} sample access.",
+            "Access grants affect only the sample grouping; individual public "
+            "SED pages retain their existing visibility.",
+        )
+        command.add_argument("name")
+        command.add_argument("username")
+    grants = add_parser(
+        subcommands,
+        "grants",
+        "List users explicitly granted access to a sample.",
+        "The owner and administrators are implicit and are not repeated here.",
+    )
+    grants.add_argument("name")
     add_parser(
         subcommands,
         "list",
@@ -99,6 +132,27 @@ def register_sample_parser(
     import_members.add_argument("file")
     add_actor_argument(import_members)
     add_reason_argument(import_members)
+    acquire = add_parser(
+        subcommands,
+        "acquire",
+        "Create an owned sample and import its target identifiers.",
+        "Missing targets are resolved through SIMBAD, configured providers are "
+        "updated in bulk, and every successful target is added to the sample. "
+        "Failed identifiers are reported without discarding successful work.",
+    )
+    acquire.add_argument("name")
+    acquire.add_argument("file")
+    acquire.add_argument("--owner", required=True)
+    acquire.add_argument("--note")
+    acquire.add_argument(
+        "--visibility", choices=("private", "public"), default="private",
+    )
+    acquire.add_argument(
+        "--providers", default="",
+        help="comma-separated provider override, or all; defaults to config",
+    )
+    add_actor_argument(acquire)
+    add_reason_argument(acquire)
 
 
 def run_sample_command(context: CliContext) -> int:
@@ -113,8 +167,15 @@ def run_sample_command(context: CliContext) -> int:
                 args.name,
                 sample_date=args.date,
                 note=args.note,
+                owner_username=args.owner,
+                visibility=args.visibility,
             )
-            print(context.json({"id": value.id, "name": value.name}))
+            print(context.json({
+                "id": value.id,
+                "name": value.name,
+                "owner_username": value.owner_username,
+                "visibility": value.visibility,
+            }))
         elif args.sample_command == "set":
             value = service.set_metadata(
                 args.name,
@@ -122,6 +183,34 @@ def run_sample_command(context: CliContext) -> int:
                 note=args.note,
             )
             print(context.json({"id": value.id, "name": value.name}))
+        elif args.sample_command == "set-access":
+            value = service.set_access(
+                args.name,
+                owner_username=args.owner,
+                visibility=args.visibility,
+            )
+            print(context.json({
+                "id": value.id,
+                "name": value.name,
+                "owner_username": value.owner_username,
+                "visibility": value.visibility,
+            }))
+        elif args.sample_command == "share":
+            value = service.grant(args.name, args.username)
+            print(context.json({
+                "sample_id": value.sample_id,
+                "username": value.username,
+            }))
+        elif args.sample_command == "unshare":
+            service.revoke(args.name, args.username)
+            print(context.json({
+                "sample": args.name,
+                "username": args.username,
+                "access": "removed",
+            }))
+        elif args.sample_command == "grants":
+            for username in service.grants(args.name):
+                print(context.json({"username": username}))
         elif args.sample_command == "list":
             for value in service.list():
                 data = asdict(value)
@@ -167,6 +256,68 @@ def run_sample_command(context: CliContext) -> int:
             )
             print(context.json(asdict(report)))
             return 1 if report.status == "blocked" else 0
+        elif args.sample_command == "acquire":
+            if args.offline:
+                raise ValueError("sample acquire is unavailable in offline mode")
+            from .services import build_update_service
+            from ..hierarchy.matching import HierarchyMatchingService
+            from ..live_providers import AstroqueryGaia, AstroquerySimbad
+            from ..samples.acquisition import SampleAcquisitionService
+            from ..samples.service import sample_references
+            from ..service import IdentityService
+            from ..target_import import TargetImportService
+            from ..update import DEFAULT_PROVIDERS
+
+            configured = tuple(
+                value.strip() for value in args.providers.split(",")
+                if value.strip()
+            )
+            if configured == ("all",):
+                providers = (
+                    "simbad",
+                    *context.config.catalog_providers(DEFAULT_PROVIDERS[1:]),
+                )
+            elif "all" in configured:
+                raise ValueError("--providers may use all only by itself")
+            elif configured:
+                providers = configured
+            else:
+                providers = (
+                    "simbad",
+                    *context.config.catalog_providers(DEFAULT_PROVIDERS[1:]),
+                )
+            importer = TargetImportService(
+                sessions,
+                identity_service=IdentityService(
+                    sessions,
+                    simbad=AstroquerySimbad(),
+                    gaia=AstroqueryGaia(),
+                ),
+                update_service=build_update_service(
+                    sessions,
+                    context.reference_database_path,
+                    reporter=context.reporter,
+                ),
+                hierarchy_service=HierarchyMatchingService(sessions),
+            )
+            with context.provider_output():
+                result = SampleAcquisitionService(
+                    sessions, importer,
+                ).acquire(
+                    args.name,
+                    sample_references(args.file),
+                    owner_username=args.owner,
+                    visibility=args.visibility,
+                    note=args.note,
+                    providers=providers,
+                    actor=args.actor,
+                    reason=args.reason,
+                )
+            print(context.json(result.as_dict(), sort_keys=True))
+            update = result.import_result.update_summary
+            return 1 if (
+                result.failed_count or (update is not None and update.failed)
+            ) else 0
         else:
             value = service.import_members(
                 args.name,
@@ -175,7 +326,7 @@ def run_sample_command(context: CliContext) -> int:
                 reason=args.reason,
             )
             print(context.json(value))
-    except (KeyError, ValueError) as error:
+    except (KeyError, PermissionError, RuntimeError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0
