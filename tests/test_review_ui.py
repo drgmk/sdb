@@ -1186,6 +1186,7 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     login = client.get("/", follow_redirects=False)
     assert login.status_code == 303
     assert login.headers["location"].startswith("/auth/login?next=")
+    assert "%2Freview%2F" in login.headers["location"]
     assert client.get("/", headers={"X-SDF-User": "alice"}).status_code == 403
 
     headers = {"X-SDF-User": "grant"}

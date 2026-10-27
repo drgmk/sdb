@@ -118,7 +118,7 @@ def create_review_app(
                     request.method == "GET"
                     and "authentication" in str(error)
                 ):
-                    destination = request.url.path
+                    destination = context.base_path + request.url.path
                     if request.url.query:
                         destination += "?" + request.url.query
                     return RedirectResponse(
