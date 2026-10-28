@@ -8,7 +8,7 @@ from sdb_identity.database import init_database, make_engine
 from sdb_identity.models import Base
 
 
-CURRENT_REVISION = "0008_application_access"
+CURRENT_REVISION = "0009_sample_deletions"
 
 CURRENT_VIEWS = {
     "alma_archive_status",

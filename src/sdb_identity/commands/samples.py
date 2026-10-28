@@ -38,6 +38,21 @@ def register_sample_parser(
     create.add_argument(
         "--visibility", choices=("private", "public"), default="private",
     )
+    delete_sample = add_parser(
+        subcommands,
+        "delete",
+        "Permanently delete a sample.",
+        "Deletes the sample grouping, its access grants, and its membership "
+        "history. Targets and their data are not deleted. A compact audited "
+        "record of the deletion is retained. Use --yes to confirm.",
+    )
+    delete_sample.add_argument("name")
+    delete_sample.add_argument(
+        "--yes", action="store_true",
+        help="confirm permanent deletion of the named sample",
+    )
+    add_actor_argument(delete_sample)
+    add_reason_argument(delete_sample)
     set_metadata = add_parser(
         subcommands,
         "set",
@@ -185,6 +200,18 @@ def run_sample_command(context: CliContext) -> int:
                 "owner_username": value.owner_username,
                 "visibility": value.visibility,
             }))
+        elif args.sample_command == "delete":
+            if not args.yes:
+                raise ValueError(
+                    "sample deletion requires --yes; targets and their data "
+                    "will not be deleted"
+                )
+            value = service.delete(
+                args.name,
+                actor=args.actor,
+                reason=args.reason,
+            )
+            print(context.json(asdict(value)))
         elif args.sample_command == "set":
             value = service.set_metadata(
                 args.name,

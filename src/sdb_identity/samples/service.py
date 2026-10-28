@@ -5,12 +5,17 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..decisions import DecisionContext
 from ..models.access import User
-from ..models.samples import Sample, SampleGrant, SampleMembershipAction
+from ..models.samples import (
+    Sample,
+    SampleDeletion,
+    SampleGrant,
+    SampleMembershipAction,
+)
 from ..models.identity import Target
 from ..targets import resolve_target
 
@@ -24,6 +29,18 @@ class SampleSummary:
     owner_username: str | None
     visibility: str
     member_count: int
+
+
+@dataclass(frozen=True)
+class SampleDeletionSummary:
+    deletion_id: int
+    sample_id: int
+    name: str
+    member_count: int
+    membership_action_count: int
+    grant_count: int
+    actor: str
+    reason: str
 
 
 def sample_references(path: str | Path) -> tuple[str, ...]:
@@ -106,6 +123,63 @@ class SampleService:
             session.flush()
             return sample
 
+    def delete(
+        self, name: str, *, actor: str | None, reason: str | None = None,
+    ) -> SampleDeletionSummary:
+        """Delete a sample and its dependent state, retaining an audit record."""
+
+        with self.sessions.begin() as session:
+            sample = self._sample(session, name)
+            decision = DecisionContext.resolve(
+                actor=actor,
+                reason=reason,
+                suggested_reason=f"Deleted sample {sample.name}",
+            )
+            member_count = self._member_count(session, sample.id)
+            action_count = session.scalar(
+                select(func.count(SampleMembershipAction.id)).where(
+                    SampleMembershipAction.sample_id == sample.id
+                )
+            ) or 0
+            grant_count = session.scalar(
+                select(func.count()).select_from(SampleGrant).where(
+                    SampleGrant.sample_id == sample.id
+                )
+            ) or 0
+            audit = SampleDeletion(
+                sample_id=sample.id,
+                name=sample.name,
+                sample_date=sample.sample_date,
+                note=sample.note,
+                owner_username=sample.owner_username,
+                visibility=sample.visibility,
+                member_count=member_count,
+                membership_action_count=action_count,
+                grant_count=grant_count,
+                actor=decision.actor,
+                reason=decision.reason,
+            )
+            session.add(audit)
+            session.flush()
+            deletion_id = audit.id
+            session.execute(delete(SampleGrant).where(
+                SampleGrant.sample_id == sample.id
+            ))
+            session.execute(delete(SampleMembershipAction).where(
+                SampleMembershipAction.sample_id == sample.id
+            ))
+            session.delete(sample)
+            return SampleDeletionSummary(
+                deletion_id=deletion_id,
+                sample_id=sample.id,
+                name=sample.name,
+                member_count=member_count,
+                membership_action_count=action_count,
+                grant_count=grant_count,
+                actor=decision.actor,
+                reason=decision.reason,
+            )
+
     def grant(self, name: str, username: str) -> SampleGrant:
         with self.sessions.begin() as session:
             sample = self._sample(session, name)
@@ -164,6 +238,27 @@ class SampleService:
                 )
                 for value in session.scalars(select(Sample).order_by(Sample.name))
             ]
+
+    @staticmethod
+    def _member_count(session: Session, sample_id: int) -> int:
+        latest = (
+            select(
+                SampleMembershipAction.target_id,
+                func.max(SampleMembershipAction.id).label("action_id"),
+            )
+            .where(SampleMembershipAction.sample_id == sample_id)
+            .group_by(SampleMembershipAction.target_id)
+            .subquery()
+        )
+        return session.scalar(
+            select(func.count())
+            .select_from(latest)
+            .join(
+                SampleMembershipAction,
+                SampleMembershipAction.id == latest.c.action_id,
+            )
+            .where(SampleMembershipAction.action == "add")
+        ) or 0
 
     def add(
         self, name: str, target_reference: str | int, *,

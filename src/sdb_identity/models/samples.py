@@ -44,3 +44,20 @@ class SampleGrant(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False,
     )
+
+
+class SampleDeletion(AuditedActionMixin, Base):
+    """Compact audit record retained after a sample is deleted."""
+
+    __tablename__ = "sample_deletions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    sample_date: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(Text)
+    owner_username: Mapped[str | None] = mapped_column(String(200))
+    visibility: Mapped[str] = mapped_column(String(10), nullable=False)
+    member_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    membership_action_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    grant_count: Mapped[int] = mapped_column(Integer, nullable=False)

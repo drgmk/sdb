@@ -9,7 +9,11 @@ from sdb_identity.cli import main
 from sdb_identity.access import UserService
 from sdb_identity.database import make_session_factory
 from sdb_identity.dirty import pending_export_targets
-from sdb_identity.models.samples import SampleMembershipAction
+from sdb_identity.models.samples import (
+    SampleDeletion,
+    SampleGrant,
+    SampleMembershipAction,
+)
 from sdb_identity.samples.service import SampleService
 from sdb_identity.samples.acquisition import SampleAcquisitionService
 from sdb_identity.samples.checks import SampleTargetCheckService
@@ -69,6 +73,57 @@ def test_sample_owner_visibility_and_explicit_grants(session_factory):
         visibility="public",
     )
     assert changed.visibility == "public"
+
+
+def test_sample_delete_removes_dependencies_and_retains_audit(session_factory):
+    first, second = _targets(session_factory)
+    users = UserService(session_factory)
+    users.add("owner@example.com")
+    users.add("reader@example.com")
+    samples = SampleService(session_factory)
+    sample = samples.create(
+        "temporary",
+        sample_date="2026-10-28",
+        note="Failed import",
+        owner_username="owner@example.com",
+    )
+    samples.grant("temporary", "reader@example.com")
+    samples.add("temporary", first.sdbid, actor="owner", reason="selected")
+    samples.add("temporary", second.sdbid, actor="owner", reason="selected")
+    samples.remove(
+        "temporary", second.sdbid, actor="owner", reason="not required"
+    )
+
+    result = samples.delete(
+        "temporary", actor="owner@example.com", reason="Remove failed sample"
+    )
+
+    assert result.sample_id == sample.id
+    assert result.member_count == 1
+    assert result.membership_action_count == 3
+    assert result.grant_count == 1
+    assert samples.list() == []
+    with session_factory() as session:
+        audit = session.get(SampleDeletion, result.deletion_id)
+        assert audit.name == "temporary"
+        assert audit.sample_date.isoformat() == "2026-10-28"
+        assert audit.note == "Failed import"
+        assert audit.owner_username == "owner@example.com"
+        assert audit.actor == "owner@example.com"
+        assert audit.reason == "Remove failed sample"
+        assert session.scalar(select(func.count(SampleGrant.sample_id))) == 0
+        assert session.scalar(
+            select(func.count(SampleMembershipAction.id))
+        ) == 0
+
+
+def test_sample_delete_uses_suggested_reason(session_factory):
+    samples = SampleService(session_factory)
+    samples.create("empty")
+
+    result = samples.delete("empty", actor="grant")
+
+    assert result.reason == "Deleted sample empty"
 
 
 def test_sample_owner_must_be_an_enabled_registered_user(session_factory):
@@ -254,6 +309,35 @@ def test_sample_cli_create_add_and_list_members(db_path, capsys):
     ]) == 0
     member = json.loads(capsys.readouterr().out)
     assert member == {"sdbid": target.sdbid, "target_id": target.target_id}
+
+
+def test_sample_cli_delete_requires_confirmation_and_reports_counts(
+    db_path, capsys,
+):
+    sessions = make_session_factory(db_path)
+    target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
+    samples = SampleService(sessions)
+    samples.create("discard")
+    samples.add("discard", target.sdbid, actor="grant", reason="selected")
+
+    assert main([
+        "--database", str(db_path), "sample", "delete", "discard",
+        "--actor", "grant",
+    ]) == 2
+    assert "requires --yes" in capsys.readouterr().err
+    assert [value.name for value in samples.list()] == ["discard"]
+
+    assert main([
+        "--database", str(db_path), "sample", "delete", "discard",
+        "--actor", "grant", "--reason", "No longer needed", "--yes",
+    ]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["name"] == "discard"
+    assert result["member_count"] == 1
+    assert result["membership_action_count"] == 1
+    assert result["grant_count"] == 0
+    assert result["reason"] == "No longer needed"
+    assert samples.list() == []
 
 
 def test_sample_cli_check_is_local_and_reports_existing_and_new(
