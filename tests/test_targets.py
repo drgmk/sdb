@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sdb_identity.identifiers import normalize_identifier
+from sdb_identity.identifiers import identifier_lookup_forms, normalize_identifier
 from sdb_identity.models.identity import ExternalIdentifier, Target
 from sdb_identity.targets import (
     AmbiguousTargetReference,
@@ -30,6 +30,9 @@ def _alias(session, target: Target, value: str) -> None:
 
 def test_identifier_normalization_is_shared_lookup_form():
     assert normalize_identifier("  hd   123 a ") == "HD 123 A"
+    assert identifier_lookup_forms("49 Cet") == (
+        "49 CET", "* 49 CET", "V* 49 CET", "** 49 CET",
+    )
 
 
 def test_repository_resolves_id_sdbid_and_unique_alias(session_factory):
@@ -45,6 +48,18 @@ def test_repository_resolves_id_sdbid_and_unique_alias(session_factory):
         assert repository.resolve_one("sdbid-v3-test-a").id == target_id
         assert repository.resolve_one("  hd 123 ").id == target_id
         assert repository.resolve_one("missing") is None
+
+
+def test_repository_ignores_simbad_display_prefixes(session_factory):
+    with session_factory.begin() as session:
+        target = _target(session, "sdbid-v3-49-cet", 10.0)
+        _alias(session, target, "* 49 Cet")
+        target_id = target.id
+
+    with session_factory() as session:
+        repository = TargetRepository(session)
+        assert repository.resolve_one("49 Cet").id == target_id
+        assert repository.resolve_one("V* 49 Cet").id == target_id
 
 
 def test_shared_alias_requires_explicit_many_target_resolution(session_factory):

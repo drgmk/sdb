@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .identifiers import normalize_identifier
+from .identifiers import identifier_lookup_forms
 from .models.identity import ExternalIdentifier, Target
 
 
@@ -50,8 +50,9 @@ class TargetRepository:
                 ExternalIdentifier.target_id == Target.id,
             )
             .where(
-                ExternalIdentifier.normalized_value
-                == normalize_identifier(text)
+                ExternalIdentifier.normalized_value.in_(
+                    identifier_lookup_forms(text)
+                )
             )
             .distinct()
             .order_by(Target.sdbid)

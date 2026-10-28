@@ -15,7 +15,7 @@ from .providers import Astrometry, SimbadDiscoveryProvider
 from .identifiers import normalize_identifier
 from .service import AddRequest, IdentityService, UnresolvedTarget
 from .update import UpdateService, UpdateSummary
-from .targets import resolve_target
+from .targets import resolve_target, resolve_targets
 
 
 @dataclass(frozen=True)
@@ -231,6 +231,29 @@ class TargetImportService:
         items = []
         successful_sdbids = []
         for name in requested:
+            with self.sessions() as session:
+                local_targets = resolve_targets(session, name)
+            if len(local_targets) == 1:
+                target = local_targets[0]
+                items.append(TargetImportItem(
+                    requested_name=name,
+                    status="existing",
+                    target_id=target.id,
+                    sdbid=target.sdbid,
+                    astrometry_source="sdb",
+                ))
+                successful_sdbids.append(target.sdbid)
+                continue
+            if len(local_targets) > 1:
+                items.append(TargetImportItem(
+                    requested_name=name,
+                    status="failed",
+                    error=(
+                        f"local identifier is ambiguous: {name}; matches "
+                        + ", ".join(target.sdbid for target in local_targets)
+                    ),
+                ))
+                continue
             try:
                 added = self.plan.identify(AddRequest(
                     name=name,

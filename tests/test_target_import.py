@@ -147,3 +147,38 @@ def test_ensured_target_import_is_bulk_updated_partial_and_idempotent(
     assert second.created_count == 0
     assert second.existing_count == 1
     assert second.items[0].sdbid == first.items[0].sdbid
+
+
+def test_target_import_reuses_decorated_local_identifier_while_simbad_is_down(
+    session_factory,
+):
+    created = IdentityService(
+        session_factory,
+        simbad=FakeSimbad({
+            "* 49 Cet": simbad_result(
+                "* 49 Cet",
+                astrometry(20.0, -15.0, source="simbad"),
+            ),
+        }),
+        gaia=FakeGaia(),
+    ).add(AddRequest(name="* 49 Cet"))
+    update = FakeUpdateService()
+    service = TargetImportService(
+        session_factory,
+        identity_service=IdentityService(
+            session_factory,
+            simbad=FakeSimbad(error="SIMBAD unavailable"),
+            gaia=FakeGaia(),
+        ),
+        update_service=update,
+        hierarchy_service=HierarchyService(session_factory),
+    )
+
+    result = service.import_many(
+        ["49 Cet"], providers=("2mass",), command="sample acquire",
+    )
+
+    assert result.existing_count == 1
+    assert result.failed_count == 0
+    assert result.items[0].sdbid == created.sdbid
+    assert update.calls == [((created.sdbid,), ("2mass",), False)]

@@ -12,6 +12,7 @@ from sdb_identity.dirty import pending_export_targets
 from sdb_identity.models.samples import SampleMembershipAction
 from sdb_identity.samples.service import SampleService
 from sdb_identity.samples.acquisition import SampleAcquisitionService
+from sdb_identity.samples.checks import SampleTargetCheckService
 from sdb_identity.service import AddRequest, IdentityService
 from sdb_identity.target_import import TargetImportItem, TargetImportResult
 
@@ -136,6 +137,67 @@ def test_sample_acquisition_creates_owned_sample_and_adds_successes(
     )] == [target.sdbid]
 
 
+def test_sample_target_check_finds_decorated_simbad_name_locally(
+    session_factory,
+):
+    with session_factory.begin() as session:
+        from sdb_identity.identifiers import normalize_identifier
+        from sdb_identity.models.identity import ExternalIdentifier, Target
+
+        target = Target(
+            sdbid="sdbid-v3-49-cet", ra2000_deg=10.0, dec2000_deg=-20.0,
+        )
+        session.add(target)
+        session.flush()
+        session.add(ExternalIdentifier(
+            target_id=target.id, value="* 49 Cet",
+            normalized_value=normalize_identifier("* 49 Cet"),
+            source="simbad",
+        ))
+
+    result = SampleTargetCheckService(session_factory).check(
+        ("49 Cet", "New Star")
+    )
+
+    assert result.existing_count == 1
+    assert result.new_count == 1
+    assert result.ambiguous_count == 0
+    assert result.items[0].matches[0].main_id == "* 49 Cet"
+
+
+def test_sample_acquisition_does_not_leave_new_empty_sample(session_factory):
+    UserService(session_factory).add("alice@example.com")
+
+    class FailedImporter:
+        def import_many(self, names, *, providers, command):
+            return TargetImportResult(
+                requested_count=1,
+                succeeded_count=0,
+                created_count=0,
+                existing_count=0,
+                failed_count=1,
+                providers=tuple(providers),
+                items=(TargetImportItem(
+                    requested_name="Unknown", status="failed",
+                    error="SIMBAD unavailable",
+                ),),
+                update_summary=None,
+                hierarchy_matches=(),
+            )
+
+    result = SampleAcquisitionService(
+        session_factory, FailedImporter(),
+    ).acquire(
+        "empty-list", ("Unknown",), owner_username="alice@example.com",
+        providers=("simbad",), actor="alice@example.com",
+    )
+
+    assert result.created_sample is False
+    assert "empty-list" not in {
+        value.name for value in SampleService(session_factory).list()
+    }
+
+
 def test_membership_removal_and_readdition_preserve_history(session_factory):
     first, _ = _targets(session_factory)
     samples = SampleService(session_factory)
@@ -192,6 +254,28 @@ def test_sample_cli_create_add_and_list_members(db_path, capsys):
     ]) == 0
     member = json.loads(capsys.readouterr().out)
     assert member == {"sdbid": target.sdbid, "target_id": target.target_id}
+
+
+def test_sample_cli_check_is_local_and_reports_existing_and_new(
+    db_path, tmp_path, capsys,
+):
+    target = IdentityService(make_session_factory(db_path)).add(
+        AddRequest(ra_deg=10, dec_deg=-20)
+    )
+    path = tmp_path / "targets.txt"
+    path.write_text(f"{target.sdbid}\nNew Star\n", encoding="utf-8")
+
+    assert main([
+        "--database", str(db_path), "--compact-json",
+        "sample", "check", str(path),
+    ]) == 0
+    result = json.loads(capsys.readouterr().out)
+
+    assert result["existing_count"] == 1
+    assert result["new_count"] == 1
+    assert [item["status"] for item in result["items"]] == [
+        "existing", "new",
+    ]
 
 
 def test_dirty_targets_can_be_limited_to_current_sample_members(session_factory):

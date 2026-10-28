@@ -59,14 +59,7 @@ class SampleAcquisitionService:
                 select(Sample).where(Sample.name == clean_name)
             )
         created_sample = existing is None
-        if existing is None:
-            self.samples.create(
-                clean_name,
-                note=note,
-                owner_username=owner_username,
-                visibility=visibility,
-            )
-        elif existing.owner_username != owner_username:
+        if existing is not None and existing.owner_username != owner_username:
             raise PermissionError(
                 f"sample {clean_name} belongs to another user"
             )
@@ -82,6 +75,13 @@ class SampleAcquisitionService:
         ]
         membership = {"added": 0, "skipped": 0}
         if successful:
+            if existing is None:
+                self.samples.create(
+                    clean_name,
+                    note=note,
+                    owner_username=owner_username,
+                    visibility=visibility,
+                )
             membership = self.samples.add_many(
                 clean_name,
                 successful,
@@ -95,7 +95,7 @@ class SampleAcquisitionService:
         return SampleAcquisitionResult(
             sample=clean_name,
             owner_username=owner_username,
-            created_sample=created_sample,
+            created_sample=created_sample and bool(successful),
             requested_count=imported.requested_count,
             succeeded_count=imported.succeeded_count,
             failed_count=imported.failed_count,

@@ -132,6 +132,15 @@ def register_sample_parser(
     import_members.add_argument("file")
     add_actor_argument(import_members)
     add_reason_argument(import_members)
+    check = add_parser(
+        subcommands,
+        "check",
+        "Check a target list against the local SDB database.",
+        "Classifies each identifier as an existing target, a new target that "
+        "will require SIMBAD, or an ambiguous local identifier. This command "
+        "does not use the network or change the database.",
+    )
+    check.add_argument("file")
     acquire = add_parser(
         subcommands,
         "acquire",
@@ -256,6 +265,15 @@ def run_sample_command(context: CliContext) -> int:
             )
             print(context.json(asdict(report)))
             return 1 if report.status == "blocked" else 0
+        elif args.sample_command == "check":
+            from ..samples.checks import SampleTargetCheckService
+            from ..samples.service import sample_references
+
+            result = SampleTargetCheckService(sessions).check(
+                sample_references(args.file)
+            )
+            print(context.json(result.as_dict(), sort_keys=True))
+            return 1 if result.ambiguous_count else 0
         elif args.sample_command == "acquire":
             if args.offline:
                 raise ValueError("sample acquire is unavailable in offline mode")
