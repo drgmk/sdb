@@ -497,6 +497,7 @@ def render_review_sky_html(
         quote=True,
     )
     body_class = "embedded" if embedded else "standalone"
+    external_routes_json = json.dumps(embedded)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -629,6 +630,7 @@ def render_review_sky_html(
   <script>
     const view = {payload_json};
     const reviewRoot = {json.dumps(base_path)};
+    const externalRoutes = {external_routes_json};
     const labelAnnotations = {label_json};
     const positionalShapes = {shape_json};
     const statusColors = {{target: "#111827", nearby: "#0f766e", match: "#f59e0b", accepted: "#16a34a", associated: "#16a34a", ambiguous: "#f59e0b", no_match: "#2563eb", rejected: "#2563eb", transient_failure: "#dc2626", permanent_failure: "#991b1b", candidate: "#2563eb", review_neighbour: "#94a3b8"}};
@@ -646,7 +648,16 @@ def render_review_sky_html(
         String(value.access_url || "").startsWith("https://")
       );
       if (!item) return text;
-      return `<a href="${{escapeHtml(String(item.access_url))}}" target="_blank" rel="noopener">${{text}}</a>`;
+      const service = String(item.service || "").toLowerCase();
+      const url = externalRoutes && service.startsWith("vizi")
+        && item.table_id && item.identifier_column && item.identifier_value
+        ? `${{reviewRoot}}/external/vizier/row?${{new URLSearchParams({{
+            source: item.table_id,
+            column: item.identifier_column,
+            value: item.identifier_value,
+          }})}}`
+        : String(item.access_url);
+      return `<a href="${{escapeHtml(url)}}" target="_blank" rel="noopener">${{text}}</a>`;
     }}
     function pointDisplayId(point) {{ return point.source_display_name || point.source_id; }}
     function pointColor(point) {{ if (point.kind === "identity" && !point.accepted) return statusColors.candidate; return statusColors[point.status] || "#64748b"; }}
@@ -1083,8 +1094,15 @@ def render_review_sky_html(
         wrapper.className = "tree-group";
         const title = document.createElement("div");
         title.className = "tree-title";
-        const providerHtml = group.access_url
-          ? `<a href="${{escapeHtml(group.access_url)}}" target="_blank" rel="noopener">${{escapeHtml(group.provider)}}</a>`
+        const groupUrl = externalRoutes && group.table_id && group.identifier_column
+          ? `${{reviewRoot}}/external/vizier/row?${{new URLSearchParams({{
+              source: group.table_id,
+              column: group.identifier_column,
+              value: group.native_id,
+            }})}}`
+          : group.access_url;
+        const providerHtml = groupUrl
+          ? `<a href="${{escapeHtml(groupUrl)}}" target="_blank" rel="noopener">${{escapeHtml(group.provider)}}</a>`
           : escapeHtml(group.provider);
         title.innerHTML = `<code>${{providerHtml}}</code> ${{escapeHtml(group.native_id)}}`;
         wrapper.appendChild(title);
@@ -1406,6 +1424,8 @@ def _hierarchy_tree_payload(segments: list[dict[str, object]]) -> list[dict[str,
                     if locator and native_id
                     else None
                 ),
+                "table_id": locator[0] if locator else None,
+                "identifier_column": locator[1] if locator else None,
                 "links": [],
             },
         )

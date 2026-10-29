@@ -5,6 +5,11 @@ from __future__ import annotations
 from fastapi import Request
 
 from ...catalogs.overview import catalog_overview
+from ...external_services import (
+    simbad_identifier_url,
+    vizier_catalog_url,
+    vizier_row_url,
+)
 from ..dashboard import review_dashboard_report
 from ..pages import (
     render_catalogs_page,
@@ -21,7 +26,37 @@ from ..workspace import build_target_workspace, queue_filters
 
 def register_page_routes(app: object, context: ReviewWebContext) -> None:
     from fastapi import HTTPException
-    from fastapi.responses import HTMLResponse
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    @app.get("/external/simbad/id")
+    def external_simbad_identifier(name: str):
+        if not name.strip():
+            raise HTTPException(status_code=400, detail="SIMBAD name is required")
+        return RedirectResponse(
+            simbad_identifier_url(name.strip()), status_code=302,
+        )
+
+    @app.get("/external/vizier/catalog")
+    def external_vizier_catalog(source: str):
+        if not source.strip():
+            raise HTTPException(status_code=400, detail="VizieR source is required")
+        return RedirectResponse(
+            vizier_catalog_url(source.strip()), status_code=302,
+        )
+
+    @app.get("/external/vizier/row")
+    def external_vizier_row(source: str, column: str, value: str):
+        if not source.strip() or not column.strip() or not value.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="VizieR source, column, and value are required",
+            )
+        return RedirectResponse(
+            vizier_row_url(
+                source.strip(), column.strip(), value.strip(),
+            ),
+            status_code=302,
+        )
 
     @app.get("/", response_class=HTMLResponse)
     def index(

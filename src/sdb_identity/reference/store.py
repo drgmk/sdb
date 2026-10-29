@@ -17,6 +17,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from ..cache_store import CachedSnapshotData, SnapshotCache
 from ..catalogs.provenance import materialize_catalog_documentation
+from ..external_services import vizier_catalog_url
 from ..providers import ProviderError
 from ..catalogs.reference_definitions import SNAPSHOT_CATALOGS
 from ..serialization import safe_json as _safe_json
@@ -334,7 +335,7 @@ class ReferenceStore:
                 source_url = (
                     client.source_url(definition.catalog)
                     if hasattr(client, "source_url")
-                    else f"https://vizier.cds.unistra.fr/viz-bin/VizieR?-source={definition.catalog}"
+                    else vizier_catalog_url(definition.catalog)
                 )
             else:
                 cache = SnapshotCache(cache_path)
@@ -355,7 +356,7 @@ class ReferenceStore:
                     fetched_source_url = (
                         client.source_url(definition.catalog)
                         if hasattr(client, "source_url")
-                        else f"https://vizier.cds.unistra.fr/viz-bin/VizieR?-source={definition.catalog}"
+                        else vizier_catalog_url(definition.catalog)
                     )
                     cached_snapshot = cache.store_snapshot(
                         provider=provider,

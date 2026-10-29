@@ -300,8 +300,7 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
         'id="catalog-coverage"'
     )
     assert (
-        "https://simbad.cds.unistra.fr/simbad/sim-id?"
-        "submit=submit+id&amp;Ident=HD+TEST+AB"
+        "/external/simbad/id?name=HD+TEST+AB"
         in workspace.text
     )
     assert "https://cdsportal.u-strasbg.fr/?target=10.0+-20.0" in workspace.text
@@ -447,6 +446,44 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
     })
     assert lifecycle_apply.status_code == 200
     assert lifecycle_apply.json()["applied"]["lifecycle_actions"] == 1
+
+
+def test_review_external_routes_redirect_to_configured_mirrors(
+    session_factory, monkeypatch,
+):
+    monkeypatch.setenv("SDB_SIMBAD_SERVER", "simbad.idia.ac.za")
+    monkeypatch.setenv("SDB_VIZIER_SERVER", "vizier.idia.ac.za")
+    client = TestClient(
+        create_review_app(session_factory, all_targets=True),
+        follow_redirects=False,
+    )
+
+    simbad = client.get("/external/simbad/id?name=HD%201326")
+    assert simbad.status_code == 302
+    assert simbad.headers["location"] == (
+        "https://simbad.idia.ac.za/simbad/sim-id?"
+        "submit=submit+id&Ident=HD+1326"
+    )
+
+    catalog = client.get(
+        "/external/vizier/catalog?source=II%2F328%2Fallwise"
+    )
+    assert catalog.status_code == 302
+    assert catalog.headers["location"] == (
+        "https://vizier.idia.ac.za/viz-bin/VizieR?"
+        "-source=II%2F328%2Fallwise"
+    )
+
+    row = client.get(
+        "/external/vizier/row?source=II%2F328%2Fallwise"
+        "&column=AllWISE&value=J025959.07%2B000020.3"
+    )
+    assert row.status_code == 302
+    assert row.headers["location"] == (
+        "https://vizier.idia.ac.za/viz-bin/VizieR-5?"
+        "-out.add=.&-source=II%2F328%2Fallwise"
+        "&AllWISE===J025959.07%2B000020.3"
+    )
 
 
 def test_review_ui_applies_catalog_target_association_without_provider_query(

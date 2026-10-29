@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Iterable, Mapping
 from urllib.parse import quote
 
+from ..external_services import vizier_catalog_url, vizier_row_url
+
 
 @dataclass(frozen=True)
 class CatalogProvenance:
@@ -39,10 +41,7 @@ class CatalogProvenance:
 
 
 def vizier_access_url(table_id: str) -> str:
-    return (
-        "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source="
-        f"{quote(table_id, safe='')}"
-    )
+    return vizier_catalog_url(table_id)
 
 
 def vizier_entry_url(
@@ -52,12 +51,7 @@ def vizier_entry_url(
 ) -> str:
     """Return a VizieR table view filtered to a provider-native identifier."""
 
-    return (
-        "https://vizier.cds.unistra.fr/viz-bin/VizieR-5?"
-        f"-out.add=.&-source={quote(table_id, safe='')}"
-        f"&{quote(identifier_column, safe='')}==="
-        f"{quote(identifier_value, safe='')}"
-    )
+    return vizier_row_url(table_id, identifier_column, identifier_value)
 
 
 def vizier_readme_url(catalog_id: str) -> str:

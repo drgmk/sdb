@@ -9,6 +9,11 @@ from sdb_identity.astroquery_config import (
     configure_vizier_class,
     configured_simbad_client,
 )
+from sdb_identity.external_services import (
+    simbad_identifier_url,
+    vizier_catalog_url,
+    vizier_row_url,
+)
 
 
 class FakeSimbadClient:
@@ -46,4 +51,41 @@ def test_gaia_vizier_client_factory_applies_vizier_server_env(monkeypatch):
     GaiaDr3Adapter().create_client()
 
     assert Vizier.VIZIER_SERVER == "vizier.nao.ac.jp"
+
+
+def test_browser_links_follow_configured_mirror_urls(monkeypatch):
+    monkeypatch.setenv(
+        SIMBAD_SERVER_ENV, "https://simbad.idia.ac.za/simbad/sim-tap",
+    )
+    monkeypatch.setenv(VIZIER_SERVER_ENV, "https://vizier.idia.ac.za/viz-bin")
+
+    assert simbad_identifier_url("HD 1326") == (
+        "https://simbad.idia.ac.za/simbad/sim-id?"
+        "submit=submit+id&Ident=HD+1326"
+    )
+    assert vizier_catalog_url("II/328/allwise") == (
+        "https://vizier.idia.ac.za/viz-bin/VizieR?"
+        "-source=II%2F328%2Fallwise"
+    )
+    assert vizier_row_url(
+        "II/328/allwise", "AllWISE", "J025959.07+000020.3",
+    ) == (
+        "https://vizier.idia.ac.za/viz-bin/VizieR-5?"
+        "-out.add=.&-source=II%2F328%2Fallwise"
+        "&AllWISE===J025959.07%2B000020.3"
+    )
+
+
+def test_custom_simbad_mirror_is_added_to_astroquery_allowlist(monkeypatch):
+    from astroquery.simbad import Simbad, conf
+
+    server = "simbad.idia.ac.za"
+    original = list(conf.servers_list)
+    monkeypatch.setenv(SIMBAD_SERVER_ENV, f"https://{server}/simbad")
+    try:
+        client = configured_simbad_client(Simbad())
+        assert client.server == server
+        assert server in conf.servers_list
+    finally:
+        conf.servers_list = original
 

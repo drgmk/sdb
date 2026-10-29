@@ -56,13 +56,32 @@ function escapeHtml(value){
   return String(value).replaceAll('&','&amp;').replaceAll('<','&lt;')
     .replaceAll('>','&gt;').replaceAll('"','&quot;');
 }
+function externalRoute(path,values){
+  const params=new URLSearchParams(values);
+  return `${window.SDB_REVIEW_ROOT||''}${path}?${params}`;
+}
+function simbadRoute(identifier){
+  return externalRoute('/external/simbad/id',{name:identifier});
+}
+function provenanceAccessUrl(provenance){
+  const service=String(provenance.service||'').toLowerCase();
+  if(service.startsWith('vizi')&&provenance.table_id&&
+      provenance.identifier_column&&provenance.identifier_value){
+    return externalRoute('/external/vizier/row',{
+      source:provenance.table_id,
+      column:provenance.identifier_column,
+      value:provenance.identifier_value,
+    });
+  }
+  return provenance.access_url||'';
+}
 function selectedSourceHtml(point,suffix=''){
   const label=escapeHtml(pointDisplayId(point));
   const provenance=(point.provenance||[]).find(
     value=>String(value.access_url||'').startsWith('https://')
   );
   const source=provenance
-    ? `<a href="${escapeHtml(provenance.access_url)}" target="_blank" rel="noopener">${label}</a>`
+    ? `<a href="${escapeHtml(provenanceAccessUrl(provenance))}" target="_blank" rel="noopener">${label}</a>`
     : label;
   return `${escapeHtml(point.provider)} · ${source} · ${Number(point.separation_arcsec).toFixed(2)} arcsec${escapeHtml(suffix)}`;
 }
@@ -611,8 +630,7 @@ function renderRelativeRows(value){
     const selection=row.selectable
       ? `<input type="checkbox" value="${Number(row.relationship_id)}" aria-label="Import ${escapeHtml(row.main_id)}"${checked}>`
       : `<input type="checkbox" aria-label="${escapeHtml(row.main_id)} cannot be imported" disabled>`;
-    const params=new URLSearchParams({submit:'submit id',Ident:row.main_id});
-    const simbadUrl=`https://simbad.cds.unistra.fr/simbad/sim-id?${params}`;
+    const simbadUrl=simbadRoute(row.main_id);
     const status=String(row.action).replaceAll('_',' ');
     const relationship=`${escapeHtml(row.direction)}${row.component_label?` · component ${escapeHtml(row.component_label)}`:''}`;
     const types=(row.object_types||[]).join(', ')||row.object_type||'—';
@@ -666,8 +684,7 @@ function updateNearbyImportButton(){
 function renderNearbyImportRows(value){
   const body=document.getElementById('nearby-import-rows');
   body.innerHTML=value.candidates.map(row=>{
-    const params=new URLSearchParams({submit:'submit id',Ident:row.main_id});
-    const simbadUrl=`https://simbad.cds.unistra.fr/simbad/sim-id?${params}`;
+    const simbadUrl=simbadRoute(row.main_id);
     const objectType=row.object_type_description||row.object_type_label||
       row.primary_object_type||
       (row.object_types||[]).join(', ')||'—';

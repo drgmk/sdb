@@ -10,6 +10,11 @@ from importlib.resources import files
 from string import Template
 from urllib.parse import quote, urlencode
 
+from ..external_services import (
+    simbad_identifier_route,
+    vizier_catalog_route,
+    vizier_row_route,
+)
 from .workspace import (
     TargetWorkspace,
     filtered_queue_rows,
@@ -268,8 +273,13 @@ def render_catalogs_page(
         }.get(provider["status"], provider["status"])
         catalog_label = f"<code>{_e(provider['catalog'])}</code>"
         if provider.get("catalog_url"):
+            catalog_url = (
+                vizier_catalog_route(provider["catalog"], root=base_path)
+                if provider["key"] != "tldr_pacs"
+                else provider["catalog_url"]
+            )
             catalog_label = (
-                f"<a href='{_e(provider['catalog_url'])}' target='_blank' "
+                f"<a href='{_e(catalog_url)}' target='_blank' "
                 f"rel='noopener'>{catalog_label}</a>"
             )
         rows.append(
@@ -310,17 +320,12 @@ def _target_external_resources(
     *,
     ra_deg: object,
     dec_deg: object,
+    route_root: str = "",
 ) -> list[dict[str, str]]:
     resources = [{
         "label": "SIMBAD",
         "title": "SIMBAD",
-        "url": (
-            "https://simbad.cds.unistra.fr/simbad/sim-id?"
-            + urlencode({
-                "submit": "submit id",
-                "Ident": identifier,
-            })
-        ),
+        "url": simbad_identifier_route(identifier, root=route_root),
     }]
     if ra_deg is None or dec_deg is None:
         return resources
@@ -441,6 +446,22 @@ def render_target_page(
         rows: list[dict[str, object]],
     ) -> str:
         for row in rows:
+            if (
+                str(row.get("service") or "").casefold().startswith("vizi")
+                and row.get("table_id")
+                and row.get("identifier_column")
+                and row.get("identifier_value")
+            ):
+                access_url = vizier_row_route(
+                    str(row["table_id"]),
+                    str(row["identifier_column"]),
+                    str(row["identifier_value"]),
+                    root=base_path,
+                )
+                return (
+                    f"<a href='{_e(access_url)}' target='_blank' "
+                    f"rel='noopener'>{_e(label)}</a>"
+                )
             access_url = str(row.get("access_url") or "")
             if access_url.startswith("https://"):
                 return (
@@ -455,6 +476,7 @@ def render_target_page(
         requested_target_label,
         ra_deg=target_position.get("ra2000_deg"),
         dec_deg=target_position.get("dec2000_deg"),
+        route_root=base_path,
     )
     external_resource_html = "".join(
         f"<a class='external-resource' href='{_e(row['url'])}' target='_blank' "

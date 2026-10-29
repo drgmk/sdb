@@ -12,6 +12,7 @@ import urllib.request
 from typing import Protocol
 
 from .astroquery_config import configure_vizier_class
+from .external_services import vizier_catalog_url
 
 
 class SnapshotClient(Protocol):
@@ -27,7 +28,7 @@ class VizierSnapshotClient:
 
     @staticmethod
     def source_url(catalog: str) -> str:
-        return f"https://vizier.cds.unistra.fr/viz-bin/VizieR?-source={catalog}"
+        return vizier_catalog_url(catalog)
 
     def fetch_tables(self, catalog: str):
         from astroquery.vizier import Vizier
