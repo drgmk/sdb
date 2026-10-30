@@ -59,7 +59,7 @@
   </dialog>
   <dialog id="relatives-dialog" class="relatives-dialog">
     <form method="dialog" class="dialog-header"><div><h2>Immediate SIMBAD relatives</h2><code>$requested_target_label</code></div><button value="cancel" aria-label="Close relative import dialog">×</button></form>
-    <p>Select the SIMBAD relationships that should become SDB structure. Likely stellar components are checked by default; suspicious relationships remain available but unchecked. Contextual groups, planets, and unknown types cannot be selected. Newly imported targets are not expanded recursively.</p>
+    <p>Select the SIMBAD relationships that should become <code>sdb</code> structure. Likely stellar components are checked by default; suspicious relationships remain available but unchecked. Contextual groups, planets, and unknown types cannot be selected. Newly imported targets are not expanded recursively.</p>
     <div id="relatives-results" class="relatives-results" hidden>
       <table><thead><tr><th>Import</th><th>SIMBAD relative</th><th>Relationship</th><th>Type</th><th>d</th><th>Assessment</th></tr></thead><tbody id="relatives-rows"></tbody></table>
     </div>
@@ -86,7 +86,7 @@
     </div>
     <div id="nearby-import-search-status" class="change-summary muted">Search to list nearby SIMBAD objects.</div>
     <div id="nearby-import-results" class="nearby-import-results" hidden>
-      <table><thead><tr><th>Import</th><th>SIMBAD ID</th><th>Type</th><th>Spectral type</th><th>d</th><th>SDB status</th></tr></thead><tbody id="nearby-import-rows"></tbody></table>
+      <table><thead><tr><th>Import</th><th>SIMBAD ID</th><th>Type</th><th>Spectral type</th><th>d</th><th><code>sdb</code> status</th></tr></thead><tbody id="nearby-import-rows"></tbody></table>
     </div>
     <div class="dialog-actions"><button id="apply-nearby-import" type="button" disabled>Import selected</button></div>
     <div id="nearby-import-summary" class="change-summary muted"></div>

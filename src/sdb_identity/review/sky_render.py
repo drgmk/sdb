@@ -75,7 +75,7 @@ def render_review_sky_html(
     import plotly.io as pio
 
     payload = _view_payload(view)
-    title = f"SDB review sky view: {view.sdbid}"
+    title = f"sdb review sky view: {view.sdbid}"
     status_colors = {
         "target": "#111827",
         "nearby": "#0f766e",
@@ -721,7 +721,7 @@ def render_review_sky_html(
       if (!row) return "";
       const bits = [];
       const role = row.component_target_role || "unknown";
-      if (!row.linked_sdbid && role === "known_unimported_component") bits.push("no SDB target");
+      if (!row.linked_sdbid && role === "known_unimported_component") bits.push("no sdb target");
       else if (!row.linked_sdbid && role === "conflicted_component_assignment") bits.push("conflict: unassigned");
       else if (!row.linked_sdbid && role !== "current_target" && role !== "sibling_target") bits.push(role);
       if (row.component_match_basis && row.component_match_basis !== "none") bits.push(row.component_match_basis);
@@ -901,7 +901,7 @@ def render_review_sky_html(
       const relativeControl = document.body.classList.contains("embedded") && relatives.length
         ? `<button id="review-relatives" class="relative-review" type="button">${{relativeChanges ? "Review or reconcile SIMBAD relatives" : "View SIMBAD relatives"}}</button>`
         : "";
-      const radiusSummary = `${{nearbyTargetCount}} nearby SDB target${{nearbyTargetCount === 1 ? "" : "s"}}`;
+      const radiusSummary = `${{nearbyTargetCount}} nearby sdb target${{nearbyTargetCount === 1 ? "" : "s"}}`;
       const radiusControl = document.body.classList.contains("embedded")
         ? `<form id="system-context-radius-form" class="system-radius-control"><label for="system-context-radius">Radius</label><input id="system-context-radius" type="number" min="1" max="600" step="1" value="${{escapeHtml(String(context.radius_arcsec))}}"><span>arcsec</span><button type="submit">Apply</button><span class="muted">${{radiusSummary}}</span></form>`
         : `<div class="muted">radius ${{displayNumber(context.radius_arcsec)}}" · ${{radiusSummary}}</div>`;
@@ -913,7 +913,7 @@ def render_review_sky_html(
         <h3>Immediate SIMBAD relatives</h3>
         ${{relativeRows || '<div class="muted">None or no current SIMBAD metadata.</div>'}}
         ${{relativeControl}}
-        <h3>Other nearby SDB targets</h3>
+        <h3>Other nearby <code>sdb</code> targets</h3>
         ${{targetRows || '<div class="muted">None.</div>'}}
         <h3>Identity cross-candidates</h3>
         <ul class="system-list">${{crossItems || '<li class="muted">None.</li>'}}</ul>

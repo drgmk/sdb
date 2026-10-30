@@ -71,8 +71,8 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
     ):
         if context.sample is None and not context.all_targets:
             return render_page(
-                "SDB review",
-                "<main><h1>SDB review</h1><p>Start the server with "
+                "sdb review",
+                "<main><h1><code>sdb</code> review</h1><p>Start the server with "
                 "<code>--sample NAME</code> or <code>--all</code> to populate "
                 "the readiness queue."
                 "</p></main>",

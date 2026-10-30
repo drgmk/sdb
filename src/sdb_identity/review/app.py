@@ -60,7 +60,7 @@ def create_review_app(
         )
         if auth_user_header and auth_session_secret else None
     )
-    app = FastAPI(title="SDB review", docs_url=None, redoc_url=None)
+    app = FastAPI(title="sdb review", docs_url=None, redoc_url=None)
     export_root_path = (
         None if export_root is None
         else Path(export_root).expanduser().resolve()

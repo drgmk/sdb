@@ -374,7 +374,7 @@ def _annotate_identity_cross_candidates(
         if not linked_targets:
             continue
         reason = (
-            f"identity candidate resolves to nearby SDB target"
+            f"identity candidate resolves to nearby sdb target"
             f"{'s' if len(linked_targets) != 1 else ''}: {', '.join(linked_targets)}"
         )
         value = (linked_targets, reason)
@@ -510,7 +510,7 @@ def _nearby_target_points(
                 pm_source=(
                     None if motion_solution is None else motion_solution.source
                 ),
-                note="nearby SDB target",
+                note="nearby sdb target",
             )
         )
         if motion_solution is not None:

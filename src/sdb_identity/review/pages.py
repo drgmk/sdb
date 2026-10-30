@@ -250,7 +250,7 @@ def render_catalogs_page(
   <strong>nearby review radius:</strong> {_e(str(provider['review_radius_arcsec']) + ' arcsec' if provider['review_radius_arcsec'] is not None else 'not used')}<br>
   <strong>Photometry:</strong> {_e(band_details)}<br>
   <strong>Reference:</strong> <code>{_e(provider['bibliography'] or '—')}</code><br>
-  <strong>Main SDB database:</strong> {stored['current_results']:,} current target results ·
+  <strong>Main <code>sdb</code> database:</strong> {stored['current_results']:,} current target results ·
   {stored['measurements']:,} normalized measurements<br>
   <strong>Stored current release(s):</strong> <code>{_e(stored_releases)}</code></p>
   {snapshot_detail}
@@ -304,7 +304,7 @@ def render_catalogs_page(
         ),
         rows="".join(rows),
     )
-    return render_page("SDB catalog providers", body, base_path=base_path)
+    return render_page("sdb catalog providers", body, base_path=base_path)
 
 
 def _target_external_resources(

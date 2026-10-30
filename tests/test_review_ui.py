@@ -213,7 +213,7 @@ def test_catalog_overview_routes_are_structured_and_expandable(session_factory):
     assert "class='catalog-provider'" in page.text
     assert "queried on demand" in page.text
     assert "local snapshots" in page.text
-    assert "data already stored in this SDB database" in page.text
+    assert "data already stored in this <code>sdb</code> database" in page.text
     assert "Component handling" in page.text
     assert "I/259/suppl_2 is retained" in page.text
 
@@ -275,7 +275,7 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
     queue = client.get("/")
     assert queue.status_code == 200
     assert system.sdbid in queue.text
-    assert "<th>SIMBAD name</th><th>SDB ID</th>" in queue.text
+    assert "<th>SIMBAD name</th><th><code>sdb</code> ID</th>" in queue.text
     assert "<th>providers</th>" in queue.text
     assert "<th>providers/bands</th>" not in queue.text
     assert ">HD TEST AB</a>" in queue.text
