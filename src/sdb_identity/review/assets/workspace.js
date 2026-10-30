@@ -389,7 +389,7 @@ async function followFitStatus(url){
       window.setTimeout(()=>{exportTargetButton.textContent='Update SED';},4000);
       return;
     }else if(status==='failed'){
-      throw new Error(value.job.error||'SDF fit failed');
+      throw new Error(value.job.error||'SED fit failed');
     }else exportTargetButton.textContent='Waiting for fit…';
     await waitForStatus(2500);
   }
@@ -414,7 +414,7 @@ exportTargetButton?.addEventListener('click',async()=>{
       return;
     }
     exportTargetButton.textContent='Waiting for fit…';
-    exportTargetButton.title='The export is current; waiting for SDF to fit it';
+    exportTargetButton.title='The export is current; waiting for the fit to finish';
     if(value.fit_status_url)await followFitStatus(value.fit_status_url);
     else{
       exportTargetButton.textContent='SED updated';

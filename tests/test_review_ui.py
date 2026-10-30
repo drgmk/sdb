@@ -1230,17 +1230,19 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     queue = client.get("/", params={"view": "all"}, headers=headers)
     assert queue.status_code == 200
     assert f"/review/target/{target.sdbid}" in queue.text
-    assert 'href="/">SDF catalogue</a>' in queue.text
+    assert 'href="/">Home</a>' in queue.text
+    assert 'href="/docs">Docs</a>' in queue.text
     assert f"href='/target/{target.sdbid}'>SED</a>" in queue.text
     catalogs = client.get("/catalogs", headers=headers)
     assert catalogs.status_code == 200
-    assert 'href="/">SDF catalogue</a>' in catalogs.text
+    assert 'href="/">Home</a>' in catalogs.text
+    assert 'href="/docs">Docs</a>' in catalogs.text
     page = client.get(f"/target/{target.sdbid}", headers=headers)
     assert page.status_code == 200
     assert '<base href="/review/">' in page.text
     assert f'src="/review/target/{target.sdbid}/sky"' in page.text
     assert f'href="/target/{target.sdbid}"' in page.text
-    assert ">SDF SED</a>" in page.text
+    assert ">SED</a>" in page.text
     assert f'href="/admin/target/{target.sdbid}"' in page.text
     assert 'id="actor" value="grant" readonly' in page.text
     assert 'id="export-target" type="button" title=' in page.text
@@ -1328,6 +1330,6 @@ def test_review_serve_all_selects_all_targets(
         second.sdbid,
     }
     assert page.status_code == 200
-    assert "SDB review: all targets" in page.text
+    assert "Data review: all targets" in page.text
     assert first.sdbid in page.text
     assert second.sdbid in page.text

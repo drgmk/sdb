@@ -165,17 +165,13 @@ def render_queue_page(
         ),
         review_root=_e(base_path),
         sdf_header="<th>fit</th>" if sdf_base_url is not None else "",
-        sdf_catalog_link=(
-            "" if sdf_base_url is None else
-            f' <a class="section-link" href="{_e(sdf_base_url.rstrip("/") + "/")}">SDF catalogue</a>'
-        ),
         rows=(
             "".join(rows)
             or f'<tr><td colspan="{10 if sdf_base_url is not None else 9}" class="muted">'
             "No sample targets match these filters.</td></tr>"
         ),
     )
-    return render_page(f"SDB review: {sample}", body, base_path=base_path)
+    return render_page(f"Data review: {sample}", body, base_path=base_path)
 
 
 def _queue_pagination(
@@ -295,10 +291,6 @@ def render_catalogs_page(
     body = _template(
         "catalogs.html",
         review_root=_e(base_path),
-        sdf_catalog_link=(
-            "" if sdf_base_url is None else
-            f' · <a href="{_e(sdf_base_url.rstrip("/") + "/")}">SDF catalogue</a>'
-        ),
         provider_count=report["provider_count"],
         remote_count=report["remote_count"],
         snapshot_current_count=report["snapshot_current_count"],
@@ -771,7 +763,7 @@ def render_target_page(
         sdf_links=(
             ""
             if sdf_base_url is None else (
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SDF SED</a></span>'
+                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SED</a></span>'
                 f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/target/" + quote(sdbid))}">Fit config</a></span>'
             )
         ),
@@ -817,7 +809,7 @@ def render_target_page(
         csrf_token_json=json.dumps(csrf_token),
         export_disabled="" if export_available else " disabled",
         export_title=_e(
-            "Export this reviewed system for SDF fitting"
+            "Update this system's SED fit"
             if export_available else "Package export is not configured"
         ),
         default_actor_json=json.dumps(default_actor),
@@ -847,7 +839,7 @@ def render_target_page(
         workspace_js=_WORKSPACE_JS,
     )
     return render_page(
-        f"SDB review: {sdbid}", body, body_class="live-review",
+        f"Data review: {sdbid}", body, body_class="live-review",
         base_path=base_path,
     )
 
