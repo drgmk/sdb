@@ -10,7 +10,11 @@ import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astroquery.vizier import Vizier
 
-from ...astroquery_config import configure_vizier_class
+from ...astroquery_config import (
+    VizierMirrorError,
+    configured_vizier_client,
+    query_vizier_mirrors,
+)
 from ...astrometry import angular_separation_arcsec
 from ..types import CatalogCandidate, CatalogQueryContext, MeasurementValue
 from ..provenance import (
@@ -65,9 +69,13 @@ class VizierConeAdapter(ABC):
     query_many_workers = 4
     multicone_chunk_size = 250
 
-    def create_client(self):
-        configure_vizier_class(Vizier)
-        return Vizier(columns=list(self.columns), row_limit=self.row_limit)
+    def create_client(self, server: str | None = None):
+        return configured_vizier_client(
+            Vizier,
+            server=server,
+            columns=list(self.columns),
+            row_limit=self.row_limit,
+        )
 
     def acceptance_radius(self, context: CatalogQueryContext) -> float:
         return self.radius_arcsec
@@ -86,16 +94,15 @@ class VizierConeAdapter(ABC):
             context.astrometry.dec_deg * u.deg,
             frame="icrs",
         )
-        client = self.create_client()
-        client.TIMEOUT = self.timeout_seconds
         radius_arcsec = self.query_radius(context)
         try:
-            tables = client.query_region(
-                coordinate,
-                radius=radius_arcsec * u.arcsec,
-                catalog=self.release,
+            tables = query_vizier_mirrors(
+                self.create_client,
+                lambda client: self._query_vizier_region(
+                    client, coordinate, radius_arcsec,
+                ),
             )
-        except Exception as error:
+        except VizierMirrorError as error:
             raise ProviderError(
                 f"{self.display_name} VizieR query failed: {error}",
                 transient=True,
@@ -120,6 +127,14 @@ class VizierConeAdapter(ABC):
             )
             for row in table
         ]
+
+    def _query_vizier_region(self, client, coordinate, radius_arcsec: float):
+        client.TIMEOUT = self.timeout_seconds
+        return client.query_region(
+            coordinate,
+            radius=radius_arcsec * u.arcsec,
+            catalog=self.release,
+        )
 
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
@@ -161,15 +176,14 @@ class VizierConeAdapter(ABC):
                 frame="icrs",
             )
             radius_arcsec = max(self.query_radius(context) for context in chunk)
-            client = self.create_client()
-            client.TIMEOUT = self.timeout_seconds
             try:
-                tables = client.query_region(
-                    coordinate,
-                    radius=radius_arcsec * u.arcsec,
-                    catalog=self.release,
+                tables = query_vizier_mirrors(
+                    self.create_client,
+                    lambda client: self._query_vizier_region(
+                        client, coordinate, radius_arcsec,
+                    ),
                 )
-            except Exception as error:
+            except VizierMirrorError as error:
                 raise ProviderError(
                     f"{self.display_name} VizieR multi-cone query failed: {error}",
                     transient=True,
@@ -199,6 +213,36 @@ class VizierConeAdapter(ABC):
                         query_service="VizieR multi-cone",
                         query_catalog=table_name,
                     ))
+        return result
+
+    def query_many_with(
+        self,
+        contexts: tuple[CatalogQueryContext, ...],
+        query,
+    ) -> dict[int, list[CatalogCandidate]]:
+        """Run an arbitrary single-target transport with the usual bound."""
+
+        result = {context.target_id: [] for context in contexts}
+        if not contexts:
+            return result
+        max_workers = max(1, min(self.query_many_workers, len(contexts)))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(query, context): context
+                for context in contexts
+            }
+            for future in as_completed(futures):
+                context = futures[future]
+                try:
+                    result[context.target_id] = future.result()
+                except ProviderError:
+                    raise
+                except Exception as error:
+                    raise ProviderError(
+                        f"{self.display_name} query_many failed for "
+                        f"{context.sdbid}: {error}",
+                        transient=True,
+                    ) from error
         return result
 
     @staticmethod

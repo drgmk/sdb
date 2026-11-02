@@ -11,7 +11,11 @@ from __future__ import annotations
 import os
 from urllib.parse import quote, urlencode, urlsplit
 
-from .astroquery_config import SIMBAD_SERVER_ENV, VIZIER_SERVER_ENV
+from .astroquery_config import (
+    SIMBAD_SERVER_ENV,
+    VIZIER_SERVER_ENV,
+    configured_vizier_servers,
+)
 
 
 DEFAULT_SIMBAD_SERVER = "simbad.cds.unistra.fr"
@@ -42,6 +46,8 @@ def simbad_server(value: str | None = None) -> str:
 
 
 def vizier_server(value: str | None = None) -> str:
+    if value is None and not os.environ.get(VIZIER_SERVER_ENV):
+        return configured_vizier_servers()[0]
     return service_server(
         value if value is not None else os.environ.get(VIZIER_SERVER_ENV),
         default=DEFAULT_VIZIER_SERVER,

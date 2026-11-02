@@ -22,7 +22,10 @@ def test_config_layers_reference_defaults_and_mirrors(tmp_path, monkeypatch):
         "[operator]\n"
         'actor = "configured reviewer"\n'
     )
-    for name in ("SDB_SIMBAD_SERVER", "SDB_VIZIER_SERVER", "SDB_ACTOR"):
+    for name in (
+        "SDB_SIMBAD_SERVER", "SDB_VIZIER_SERVER", "SDB_VIZIER_SERVERS",
+        "SDB_ACTOR",
+    ):
         monkeypatch.delenv(name, raising=False)
 
     try:
@@ -41,8 +44,28 @@ def test_config_layers_reference_defaults_and_mirrors(tmp_path, monkeypatch):
         assert os.environ["SDB_VIZIER_SERVER"] == "vizier.example"
         assert os.environ["SDB_ACTOR"] == "configured reviewer"
     finally:
-        for name in ("SDB_SIMBAD_SERVER", "SDB_VIZIER_SERVER", "SDB_ACTOR"):
+        for name in (
+            "SDB_SIMBAD_SERVER", "SDB_VIZIER_SERVER", "SDB_VIZIER_SERVERS",
+            "SDB_ACTOR",
+        ):
             os.environ.pop(name, None)
+
+
+def test_config_accepts_ordered_vizier_mirrors(tmp_path, monkeypatch):
+    config = tmp_path / "sdb.toml"
+    config.write_text(
+        "[mirrors]\n"
+        'vizier = ["vizier.idia.ac.za", "vizier.cds.unistra.fr"]\n'
+    )
+    monkeypatch.delenv("SDB_VIZIER_SERVER", raising=False)
+    monkeypatch.delenv("SDB_VIZIER_SERVERS", raising=False)
+
+    load_config(config).apply_environment_defaults()
+
+    assert os.environ["SDB_VIZIER_SERVER"] == "vizier.idia.ac.za"
+    assert os.environ["SDB_VIZIER_SERVERS"] == (
+        "vizier.idia.ac.za,vizier.cds.unistra.fr"
+    )
 
 
 def test_reference_provider_default_expands_to_all(tmp_path):

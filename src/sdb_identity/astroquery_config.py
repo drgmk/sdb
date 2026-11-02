@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 import os
+from threading import Lock
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
 
 SIMBAD_SERVER_ENV = "SDB_SIMBAD_SERVER"
 VIZIER_SERVER_ENV = "SDB_VIZIER_SERVER"
+VIZIER_SERVERS_ENV = "SDB_VIZIER_SERVERS"
+DEFAULT_VIZIER_SERVER = "vizier.cds.unistra.fr"
+VIZIER_FAILURE_COOLDOWN_SECONDS = 120.0
+
+
+class VizierMirrorError(RuntimeError):
+    """Every currently usable configured VizieR mirror failed."""
+
+
+_vizier_health_lock = Lock()
+_vizier_failed_until: dict[str, float] = {}
 
 
 def configured_simbad_client(client: Any):
@@ -36,16 +49,105 @@ def configured_simbad_client(client: Any):
 
 
 def configure_vizier_class(vizier_class: Any) -> None:
-    """Apply SDB astroquery VizieR environment settings to the Vizier class."""
+    """Apply the primary mirror to an existing Astroquery VizieR object.
 
-    server = _server_hostname(os.environ.get(VIZIER_SERVER_ENV))
-    if not server:
-        return
+    Astroquery binds the default ``vizier_server`` argument when its class is
+    imported.  Changing this object is therefore not sufficient for clients
+    subsequently constructed with ``Vizier(...)``; use
+    :func:`configured_vizier_client` for those clients.
+    """
+
+    server = configured_vizier_servers()[0]
     if hasattr(vizier_class, "VIZIER_SERVER"):
         vizier_class.VIZIER_SERVER = server
     conf = getattr(vizier_class, "CONF", None) or getattr(vizier_class, "Conf", None)
     if conf is not None and hasattr(conf, "server"):
         conf.server = server
+
+
+def configured_vizier_servers(value: str | None = None) -> tuple[str, ...]:
+    """Return the ordered, normalized VizieR mirror list.
+
+    ``SDB_VIZIER_SERVERS`` accepts a comma-separated list.  The original
+    singular environment variable remains supported and is also what browser
+    links use for their primary destination.
+    """
+
+    raw = value
+    if raw is None:
+        raw = os.environ.get(VIZIER_SERVERS_ENV)
+    if raw is None:
+        raw = os.environ.get(VIZIER_SERVER_ENV)
+    values = str(raw or DEFAULT_VIZIER_SERVER).split(",")
+    servers = tuple(dict.fromkeys(
+        server
+        for server in (_server_hostname(item) for item in values)
+        if server is not None
+    ))
+    return servers or (DEFAULT_VIZIER_SERVER,)
+
+
+def configured_vizier_client(
+    vizier_factory: Any,
+    *,
+    server: str | None = None,
+    **kwargs: Any,
+):
+    """Construct a VizieR client with an explicit mirror hostname."""
+
+    hostname = _server_hostname(server) if server else configured_vizier_servers()[0]
+    return vizier_factory(vizier_server=hostname, **kwargs)
+
+
+def query_vizier_mirrors(client_factory, operation):
+    """Run one operation with ordered failover and a small failure circuit.
+
+    A failed mirror is skipped by later provider queries for two minutes.  This
+    prevents one CDS outage from adding the full HTTP timeout to 2MASS,
+    AllWISE, Gaia, and Tycho in turn.  Once the cooldown expires it is probed
+    again automatically.
+    """
+
+    now = time.monotonic()
+    servers = configured_vizier_servers()
+    with _vizier_health_lock:
+        available = tuple(
+            server for server in servers
+            if _vizier_failed_until.get(server, 0.0) <= now
+        )
+    if not available:
+        remaining = []
+        with _vizier_health_lock:
+            for server in servers:
+                delay = max(0.0, _vizier_failed_until.get(server, now) - now)
+                remaining.append(f"{server} ({delay:.0f}s cooldown)")
+        raise VizierMirrorError(
+            "all configured VizieR mirrors are temporarily unavailable: "
+            + ", ".join(remaining)
+        )
+
+    failures = []
+    for server in available:
+        try:
+            result = operation(client_factory(server))
+        except Exception as error:
+            with _vizier_health_lock:
+                _vizier_failed_until[server] = (
+                    time.monotonic() + VIZIER_FAILURE_COOLDOWN_SECONDS
+                )
+            failures.append(f"{server}: {error}")
+            continue
+        with _vizier_health_lock:
+            _vizier_failed_until.pop(server, None)
+        return result
+    raise VizierMirrorError(" | ".join(failures))
+
+
+def reset_vizier_mirror_health() -> None:
+    """Clear process-local mirror health, primarily for tests and diagnostics."""
+
+    with _vizier_health_lock:
+        _vizier_failed_until.clear()
 
 
 def _server_hostname(value: str | None) -> str | None:

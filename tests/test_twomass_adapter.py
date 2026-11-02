@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+import astropy.units as u
 
 from sdb_identity.catalogs.types import CatalogQueryContext
 from sdb_identity.providers import Astrometry, ProviderError
@@ -72,7 +73,7 @@ def test_twomass_defaults_to_vizier_backend(monkeypatch):
             return [[vizier_row()]]
 
     client = FakeClient()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
 
     candidates = adapter.query(context())
 
@@ -94,22 +95,41 @@ def test_twomass_irsa_backend_can_be_selected_with_env(monkeypatch):
     monkeypatch.setenv(twomass.TWOMASS_BACKEND_ENV, "irsa")
     seen = {}
 
-    class FakeIrsa:
-        @staticmethod
-        def query_region(coordinate, *, catalog, spatial, radius):
-            seen.update({"catalog": catalog, "spatial": spatial, "radius": radius})
-            return [irsa_row()]
+    adapter = TwoMassAdapter()
 
-    monkeypatch.setattr(twomass, "Irsa", FakeIrsa)
+    def fake_query_region(coordinate, radius_arcsec):
+        seen.update({"catalog": adapter.irsa_catalog, "radius": radius_arcsec})
+        return [irsa_row()]
 
-    candidates = TwoMassAdapter().query(context())
+    adapter._query_region = fake_query_region
+
+    candidates = adapter.query(context())
 
     assert seen["catalog"] == "fp_psc"
-    assert seen["spatial"] == "Cone"
     association = candidates[0].payload["_sdb_association"]
     assert association["query_service"] == "IRSA"
     assert association["query_catalog"] == "fp_psc"
     assert association["identifier_agreement"] is True
+
+
+def test_twomass_irsa_client_is_per_query_and_has_bounded_timeout(monkeypatch):
+    adapter = TwoMassAdapter()
+    observed = {}
+
+    def fake_query(self, coordinate, **kwargs):
+        observed["session"] = self._session
+        observed["kwargs"] = kwargs
+        return []
+
+    monkeypatch.setattr(
+        "sdb_identity.catalogs.adapters.twomass.IrsaClass.query_region",
+        fake_query,
+    )
+    adapter._query_region(None, 3.5)
+
+    assert observed["session"].timeout_seconds == 30.0
+    assert observed["kwargs"]["catalog"] == "fp_psc"
+    assert observed["kwargs"]["radius"].to_value(u.arcsec) == 3.5
 
 
 def test_twomass_backend_argument_overrides_env(monkeypatch):
@@ -121,3 +141,18 @@ def test_twomass_rejects_unknown_backend(monkeypatch):
     monkeypatch.setenv(twomass.TWOMASS_BACKEND_ENV, "tap")
     with pytest.raises(ProviderError, match="unsupported 2MASS backend"):
         TwoMassAdapter().selected_backend()
+
+
+def test_twomass_batch_falls_back_to_irsa_when_vizier_fails(monkeypatch):
+    monkeypatch.delenv(twomass.TWOMASS_BACKEND_ENV, raising=False)
+    adapter = TwoMassAdapter()
+
+    def failed_vizier(contexts):
+        raise ProviderError("VizieR unavailable", transient=True)
+
+    adapter.query_many_vizier = failed_vizier
+    adapter._query_irsa = lambda value: [adapter.parse_row(irsa_row())]
+
+    result = adapter.query_many((context(),))
+
+    assert result[1][0].source_id == "00400000-2000000"

@@ -6,8 +6,11 @@ from sdb_identity.catalogs.adapters.gaia import GaiaDr3Adapter
 from sdb_identity.astroquery_config import (
     SIMBAD_SERVER_ENV,
     VIZIER_SERVER_ENV,
+    VIZIER_SERVERS_ENV,
     configure_vizier_class,
+    configured_vizier_servers,
     configured_simbad_client,
+    query_vizier_mirrors,
 )
 from sdb_identity.external_services import (
     simbad_identifier_url,
@@ -46,11 +49,37 @@ def test_vizier_server_env_is_applied_to_supported_class_attrs(monkeypatch):
 
 def test_gaia_vizier_client_factory_applies_vizier_server_env(monkeypatch):
     monkeypatch.setenv(VIZIER_SERVER_ENV, "vizier.nao.ac.jp")
-    monkeypatch.setattr(Vizier, "VIZIER_SERVER", "vizier.cds.unistra.fr")
 
-    GaiaDr3Adapter().create_client()
+    client = GaiaDr3Adapter().create_client()
 
-    assert Vizier.VIZIER_SERVER == "vizier.nao.ac.jp"
+    assert client.VIZIER_SERVER == "vizier.nao.ac.jp"
+
+
+def test_vizier_ordered_mirror_failover_and_health_circuit(monkeypatch):
+    monkeypatch.setenv(
+        VIZIER_SERVERS_ENV,
+        "https://first.example/viz-bin,second.example",
+    )
+    attempts = []
+
+    def client_factory(server):
+        return server
+
+    def operation(server):
+        attempts.append(server)
+        if server == "first.example":
+            raise TimeoutError("down")
+        return "ok"
+
+    assert configured_vizier_servers() == (
+        "first.example", "second.example",
+    )
+    assert query_vizier_mirrors(client_factory, operation) == "ok"
+    assert attempts == ["first.example", "second.example"]
+
+    attempts.clear()
+    assert query_vizier_mirrors(client_factory, operation) == "ok"
+    assert attempts == ["second.example"]
 
 
 def test_browser_links_follow_configured_mirror_urls(monkeypatch):

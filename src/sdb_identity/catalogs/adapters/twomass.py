@@ -5,7 +5,8 @@ import os
 import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
-from astroquery.ipac.irsa import Irsa
+from astroquery.ipac.irsa.core import IrsaClass
+import requests
 
 from ...astrometry import angular_separation_arcsec
 from ..registry import catalog_provider
@@ -50,6 +51,7 @@ class TwoMassAdapter(VizierConeAdapter):
     )
     # Read-mode variants (2MR1*/2MR2*) share these passbands.
     band_wavelengths_micron = _PROVIDER.bands
+    timeout_seconds = 30.0
     # Provider columns exposed directly to match review.
     review_fields = (
         ReviewField(
@@ -91,6 +93,25 @@ class TwoMassAdapter(VizierConeAdapter):
     def __init__(self, backend: str | None = None):
         self.backend = backend
 
+    class _TimeoutSession(requests.Session):
+        def __init__(self, timeout_seconds: float):
+            super().__init__()
+            self.timeout_seconds = timeout_seconds
+
+        def request(self, method, url, **kwargs):
+            kwargs.setdefault("timeout", self.timeout_seconds)
+            return super().request(method, url, **kwargs)
+
+    def _query_region(self, coordinate: SkyCoord, radius_arcsec: float):
+        client = IrsaClass()
+        client._session = self._TimeoutSession(self.timeout_seconds)
+        return client.query_region(
+            coordinate,
+            catalog=self.irsa_catalog,
+            spatial="Cone",
+            radius=radius_arcsec * u.arcsec,
+        )
+
     def selected_backend(self) -> str:
         backend = (self.backend or os.environ.get(TWOMASS_BACKEND_ENV) or "vizier").lower()
         if backend not in TWOMASS_BACKENDS:
@@ -105,13 +126,31 @@ class TwoMassAdapter(VizierConeAdapter):
         backend = self.selected_backend()
         if backend == "irsa":
             return self._query_irsa(context)
-        return self._query_vizier(context)
+        try:
+            return self._query_vizier(context)
+        except ProviderError as vizier_error:
+            try:
+                return self._query_irsa(context)
+            except ProviderError as irsa_error:
+                raise ProviderError(
+                    f"2MASS services failed; {vizier_error}; {irsa_error}",
+                    transient=True,
+                ) from irsa_error
 
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
     ) -> dict[int, list[CatalogCandidate]]:
         if self.selected_backend() == "vizier":
-            return self.query_many_vizier(contexts)
+            try:
+                return self.query_many_vizier(contexts)
+            except ProviderError as vizier_error:
+                try:
+                    return self.query_many_with(contexts, self._query_irsa)
+                except ProviderError as irsa_error:
+                    raise ProviderError(
+                        f"2MASS services failed; {vizier_error}; {irsa_error}",
+                        transient=True,
+                    ) from irsa_error
         return super().query_many(contexts)
 
     def _query_vizier(self, context: CatalogQueryContext) -> list[CatalogCandidate]:
@@ -126,12 +165,7 @@ class TwoMassAdapter(VizierConeAdapter):
             frame="icrs",
         )
         try:
-            table = Irsa.query_region(
-                coordinate,
-                catalog=self.irsa_catalog,
-                spatial="Cone",
-                radius=radius_arcsec * u.arcsec,
-            )
+            table = self._query_region(coordinate, radius_arcsec)
         except Exception as error:
             raise ProviderError(
                 f"2MASS IRSA query failed: {error}", transient=True

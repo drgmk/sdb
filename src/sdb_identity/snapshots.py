@@ -11,7 +11,10 @@ from __future__ import annotations
 import urllib.request
 from typing import Protocol
 
-from .astroquery_config import configure_vizier_class
+from .astroquery_config import (
+    configured_vizier_client,
+    query_vizier_mirrors,
+)
 from .external_services import vizier_catalog_url
 
 
@@ -33,8 +36,15 @@ class VizierSnapshotClient:
     def fetch_tables(self, catalog: str):
         from astroquery.vizier import Vizier
 
-        configure_vizier_class(Vizier)
-        return Vizier(columns=["**"], row_limit=-1).get_catalogs(catalog)
+        return query_vizier_mirrors(
+            lambda server: configured_vizier_client(
+                Vizier,
+                server=server,
+                columns=["**"],
+                row_limit=-1,
+            ),
+            lambda client: client.get_catalogs(catalog),
+        )
 
     def fetch_readme(self, catalog: str) -> str:
         url = f"https://cdsarc.cds.unistra.fr/ftp/{catalog}/ReadMe"

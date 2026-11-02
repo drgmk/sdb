@@ -36,7 +36,7 @@ def test_allwise_defaults_to_vizier_backend(monkeypatch):
             }]]
 
     client = FakeClient()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     context = CatalogQueryContext(
         1, "sdbid-v3-test", Astrometry(10, -20, 2010.5),
         ("WISEA J004000.00-200000.0",),
@@ -99,6 +99,33 @@ def test_allwise_rejects_unknown_backend(monkeypatch):
     monkeypatch.setenv(allwise.ALLWISE_BACKEND_ENV, "tap")
     with pytest.raises(ProviderError, match="unsupported AllWISE backend"):
         AllWiseAdapter().selected_backend()
+
+
+def test_allwise_batch_falls_back_to_irsa_when_vizier_fails(monkeypatch):
+    monkeypatch.delenv(allwise.ALLWISE_BACKEND_ENV, raising=False)
+    adapter = AllWiseAdapter()
+    context = CatalogQueryContext(
+        1, "sdbid-v3-test", Astrometry(10, -20, 2010.5),
+        ("WISEA J004000.00-200000.0",),
+    )
+
+    def failed_vizier(contexts):
+        raise ProviderError("VizieR unavailable", transient=True)
+
+    adapter.query_many_vizier = failed_vizier
+    adapter._query_irsa = lambda value: [adapter.parse_row({
+        "designation": "J004000.00-200000.0",
+        "ra": 10.0,
+        "dec": -20.0,
+        "w1mpro": 8.1,
+        "w1sigmpro": 0.02,
+        "ph_qual": "AAAA",
+        "cc_flags": "0000",
+    })]
+
+    result = adapter.query_many((context,))
+
+    assert result[1][0].source_id == "J004000.00-200000.0"
 
 
 def test_allwise_irsa_client_is_per_query_and_has_bounded_timeout(monkeypatch):

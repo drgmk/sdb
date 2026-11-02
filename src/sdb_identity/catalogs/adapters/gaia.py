@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from io import BytesIO
 import math
+import os
 import re
 
+from astropy.io.votable import parse_single_table
 from astroquery.vizier import Vizier
+import requests
 
-from ...astroquery_config import configure_vizier_class
+from ...astroquery_config import (
+    VizierMirrorError,
+    configured_vizier_client,
+    query_vizier_mirrors,
+)
 from ..registry import catalog_provider
 from ..types import CatalogCandidate, CatalogQueryContext, MeasurementValue
 from ..provenance import (
@@ -22,6 +30,8 @@ from .review_metadata import add_review_metadata, PositionUncertainty, ReviewFie
 
 _GAIA_DR3_IDENTIFIER = re.compile(r"^Gaia\s+DR3\s+(\d+)$", re.IGNORECASE)
 _PROVIDER = catalog_provider("gaia_dr3")
+GAIA_TAP_URL_ENV = "SDB_GAIA_TAP_URL"
+DEFAULT_GAIA_TAP_URL = "https://gea.esac.esa.int/tap-server/tap/sync"
 
 # Riello et al. (2021), table 2 and equation 21.  The corrected BP/RP
 # excess-factor relation is calibrated for -1 <= BP-RP <= 7, and the paper
@@ -117,9 +127,13 @@ class GaiaDr3Adapter:
             for matched in (_GAIA_DR3_IDENTIFIER.match(value.strip()) for value in identifiers)
         )
 
-    def create_client(self):
-        configure_vizier_class(Vizier)
-        return Vizier(columns=["**"], row_limit=1)
+    def create_client(self, server: str | None = None):
+        return configured_vizier_client(
+            Vizier,
+            server=server,
+            columns=["**"],
+            row_limit=1,
+        )
 
     @staticmethod
     def source_id(context: CatalogQueryContext) -> str | None:
@@ -141,13 +155,27 @@ class GaiaDr3Adapter:
         source_id = self.source_id(context)
         if source_id is None:
             return []
-        client = self.create_client()
-        client.TIMEOUT = self.timeout_seconds
         try:
-            tables = client.query_constraints(catalog=self.release, Source=source_id)
-        except Exception as error:
+            return self._query_vizier(source_id)
+        except ProviderError as vizier_error:
+            try:
+                return self._query_esa(source_id)
+            except ProviderError as esa_error:
+                raise ProviderError(
+                    f"Gaia DR3 services failed; {vizier_error}; {esa_error}",
+                    transient=True,
+                ) from esa_error
+
+    def _query_vizier(self, source_id: str) -> list[CatalogCandidate]:
+        try:
+            tables = query_vizier_mirrors(
+                self.create_client,
+                lambda client: self._query_constraints(client, source_id),
+            )
+        except VizierMirrorError as error:
             raise ProviderError(
-                f"{self.display_name} VizieR query failed: {error}", transient=True
+                f"{self.display_name} VizieR query failed: {error}",
+                transient=True,
             ) from error
         if not tables:
             return []
@@ -157,7 +185,110 @@ class GaiaDr3Adapter:
             )
             for row in tables[0]
         ]
-        return [candidate for candidate in candidates if candidate.source_id == source_id]
+        return [
+            candidate for candidate in candidates
+            if candidate.source_id == source_id
+        ]
+
+    def _query_constraints(self, client, source_id: str):
+        client.TIMEOUT = self.timeout_seconds
+        return client.query_constraints(catalog=self.release, Source=source_id)
+
+    def _query_esa(self, source_id: str) -> list[CatalogCandidate]:
+        columns = (
+            "source_id,ra,dec,ra_error,dec_error,"
+            "phot_g_mean_mag,phot_g_mean_flux,phot_g_mean_flux_error,"
+            "phot_g_n_obs,phot_bp_mean_mag,phot_bp_mean_flux,"
+            "phot_bp_mean_flux_error,phot_bp_n_obs,"
+            "phot_bp_n_contaminated_transits,phot_bp_n_blended_transits,"
+            "phot_rp_mean_mag,phot_rp_mean_flux,phot_rp_mean_flux_error,"
+            "phot_rp_n_obs,phot_rp_n_contaminated_transits,"
+            "phot_rp_n_blended_transits,bp_rp,phot_bp_rp_excess_factor,"
+            "classprob_dsc_combmod_star"
+        )
+        query = (
+            f"SELECT {columns} FROM gaiadr3.gaia_source "
+            f"WHERE source_id={source_id}"
+        )
+        url = os.environ.get(GAIA_TAP_URL_ENV, DEFAULT_GAIA_TAP_URL)
+        try:
+            response = requests.get(
+                url,
+                params={
+                    "REQUEST": "doQuery",
+                    "LANG": "ADQL",
+                    "FORMAT": "votable",
+                    "QUERY": query,
+                },
+                timeout=(self.timeout_seconds, self.timeout_seconds),
+            )
+            response.raise_for_status()
+            table = parse_single_table(BytesIO(response.content)).to_table()
+        except Exception as error:
+            raise ProviderError(
+                f"Gaia DR3 ESA TAP query failed: {error}", transient=True
+            ) from error
+        candidates = [
+            self._with_provenance(
+                self.parse_row(self._esa_row(row)),
+                service="Gaia archive",
+                table_id="gaiadr3.gaia_source",
+            )
+            for row in table
+        ]
+        return [
+            candidate for candidate in candidates
+            if candidate.source_id == source_id
+        ]
+
+    @staticmethod
+    def _esa_row(row) -> dict[str, object]:
+        value = row_payload(row)
+
+        def magnitude_error(flux_name: str, error_name: str) -> float | None:
+            flux = row_float(value, flux_name)
+            error = row_float(value, error_name)
+            if flux is None or error is None or flux <= 0:
+                return None
+            return 2.5 / math.log(10.0) * error / flux
+
+        aliases = {
+            "Source": row_text(value, "source_id"),
+            "RA_ICRS": row_float(value, "ra"),
+            "DE_ICRS": row_float(value, "dec"),
+            "e_RA_ICRS": row_float(value, "ra_error"),
+            "e_DE_ICRS": row_float(value, "dec_error"),
+            "Gmag": row_float(value, "phot_g_mean_mag"),
+            "e_Gmag": magnitude_error(
+                "phot_g_mean_flux", "phot_g_mean_flux_error"
+            ),
+            "FG": row_float(value, "phot_g_mean_flux"),
+            "e_FG": row_float(value, "phot_g_mean_flux_error"),
+            "o_Gmag": row_float(value, "phot_g_n_obs"),
+            "BPmag": row_float(value, "phot_bp_mean_mag"),
+            "e_BPmag": magnitude_error(
+                "phot_bp_mean_flux", "phot_bp_mean_flux_error"
+            ),
+            "FBP": row_float(value, "phot_bp_mean_flux"),
+            "e_FBP": row_float(value, "phot_bp_mean_flux_error"),
+            "o_BPmag": row_float(value, "phot_bp_n_obs"),
+            "NBPcont": row_float(value, "phot_bp_n_contaminated_transits"),
+            "NBPblend": row_float(value, "phot_bp_n_blended_transits"),
+            "RPmag": row_float(value, "phot_rp_mean_mag"),
+            "e_RPmag": magnitude_error(
+                "phot_rp_mean_flux", "phot_rp_mean_flux_error"
+            ),
+            "FRP": row_float(value, "phot_rp_mean_flux"),
+            "e_FRP": row_float(value, "phot_rp_mean_flux_error"),
+            "o_RPmag": row_float(value, "phot_rp_n_obs"),
+            "NRPcont": row_float(value, "phot_rp_n_contaminated_transits"),
+            "NRPblend": row_float(value, "phot_rp_n_blended_transits"),
+            "BP-RP": row_float(value, "bp_rp"),
+            "E(BP/RP)": row_float(value, "phot_bp_rp_excess_factor"),
+            "PSS": row_float(value, "classprob_dsc_combmod_star"),
+        }
+        value.update({key: item for key, item in aliases.items() if item is not None})
+        return value
 
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
@@ -202,7 +333,7 @@ class GaiaDr3Adapter:
         provenance = (CatalogProvenance(
             service=service,
             catalog_id=cls.release,
-            table_id=cls.release,
+            table_id=table_id,
             identifier_column="Source",
             identifier_value=candidate.source_id,
             access_url=vizier_entry_url(

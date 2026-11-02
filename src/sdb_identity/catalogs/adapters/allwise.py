@@ -143,13 +143,31 @@ class AllWiseAdapter(VizierConeAdapter):
         backend = self.selected_backend()
         if backend == "irsa":
             return self._query_irsa(context)
-        return self._query_vizier(context)
+        try:
+            return self._query_vizier(context)
+        except ProviderError as vizier_error:
+            try:
+                return self._query_irsa(context)
+            except ProviderError as irsa_error:
+                raise ProviderError(
+                    f"AllWISE services failed; {vizier_error}; {irsa_error}",
+                    transient=True,
+                ) from irsa_error
 
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
     ) -> dict[int, list[CatalogCandidate]]:
         if self.selected_backend() == "vizier":
-            return self.query_many_vizier(contexts)
+            try:
+                return self.query_many_vizier(contexts)
+            except ProviderError as vizier_error:
+                try:
+                    return self.query_many_with(contexts, self._query_irsa)
+                except ProviderError as irsa_error:
+                    raise ProviderError(
+                        f"AllWISE services failed; {vizier_error}; {irsa_error}",
+                        transient=True,
+                    ) from irsa_error
         return super().query_many(contexts)
 
     def _query_vizier(self, context: CatalogQueryContext) -> list[CatalogCandidate]:

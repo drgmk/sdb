@@ -264,7 +264,7 @@ def test_tycho2_never_queries_unreliable_second_supplement():
 
     adapter = Tycho2Adapter()
     client = RecordingClient()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     result = adapter.query(CatalogQueryContext(
         1, "target", Astrometry(10, -20), (),
     ))

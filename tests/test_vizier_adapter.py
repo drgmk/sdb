@@ -54,7 +54,7 @@ class FakeMultiConeAdapter(VizierConeAdapter):
     def __init__(self):
         self.calls = []
 
-    def create_client(self):
+    def create_client(self, server=None):
         owner = self
 
         class Client:

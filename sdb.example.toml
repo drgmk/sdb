@@ -30,4 +30,5 @@ providers = ["all"]
 
 [mirrors]
 # simbad = "simbad.harvard.edu"
-# vizier = "vizier.nao.ac.jp"
+# Ordered failover list; browser links use the first entry.
+# vizier = ["vizier.idia.ac.za", "vizier.cds.unistra.fr"]

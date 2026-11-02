@@ -152,9 +152,26 @@ class SdbConfig:
     def apply_environment_defaults(self) -> None:
         mirrors = self.section("mirrors")
         operator = self.section("operator")
+        vizier = mirrors.get("vizier")
+        if isinstance(vizier, list):
+            if not vizier or not all(
+                isinstance(value, str) and value.strip() for value in vizier
+            ):
+                raise ValueError(
+                    "SDB VizieR mirror configuration must be a non-empty "
+                    "array of hostnames"
+                )
+            if not (
+                os.environ.get("SDB_VIZIER_SERVERS")
+                or os.environ.get("SDB_VIZIER_SERVER")
+            ):
+                servers = ",".join(value.strip() for value in vizier)
+                os.environ["SDB_VIZIER_SERVERS"] = servers
+                os.environ["SDB_VIZIER_SERVER"] = vizier[0].strip()
+            vizier = None
         environment = {
             "SDB_SIMBAD_SERVER": mirrors.get("simbad"),
-            "SDB_VIZIER_SERVER": mirrors.get("vizier"),
+            "SDB_VIZIER_SERVER": vizier,
             "SDB_ACTOR": operator.get("actor"),
         }
         for name, value in environment.items():

@@ -15,7 +15,7 @@ from sdb_identity.models.catalogs import (
     NormalizedMeasurement,
     RawCatalogRow,
 )
-from sdb_identity.providers import Astrometry
+from sdb_identity.providers import Astrometry, ProviderError
 from sdb_identity.service import AddRequest, IdentityService
 from tests.fakes import FakeGaia, astrometry, gaia_candidate
 
@@ -127,7 +127,7 @@ def test_gaia_missing_band_is_not_normalized():
 def test_gaia_query_uses_established_source_id_not_a_cone():
     client = FakeVizier([gaia_row()])
     adapter = GaiaDr3Adapter()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     context = CatalogQueryContext(
         1,
         "target",
@@ -161,7 +161,7 @@ def test_gaia_query_prefers_identifier_over_conflicting_astrometric_source_id():
 def test_gaia_query_without_an_established_source_id_is_no_match():
     client = FakeVizier([gaia_row()])
     adapter = GaiaDr3Adapter()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     context = CatalogQueryContext(
         1, "target", Astrometry(10, -20, 2016), ("HD 1",)
     )
@@ -169,10 +169,63 @@ def test_gaia_query_without_an_established_source_id_is_no_match():
     assert client.calls == []
 
 
+def test_gaia_query_falls_back_to_esa_after_vizier_failure():
+    adapter = GaiaDr3Adapter()
+    context = CatalogQueryContext(
+        1, "target", Astrometry(10, -20, 2016),
+        ("Gaia DR3 123456789",),
+    )
+    expected = adapter.parse_row(gaia_row())
+
+    def failed_vizier(source_id):
+        raise ProviderError("VizieR unavailable", transient=True)
+
+    adapter._query_vizier = failed_vizier
+    adapter._query_esa = lambda source_id: [expected]
+
+    assert adapter.query(context) == [expected]
+
+
+def test_gaia_esa_row_maps_archive_columns_to_shared_parser():
+    mapped = GaiaDr3Adapter._esa_row({
+        "source_id": 123456789,
+        "ra": 10.0,
+        "dec": -20.0,
+        "ra_error": 0.12,
+        "dec_error": 0.09,
+        "phot_g_mean_mag": 8.1,
+        "phot_g_mean_flux": 1000.0,
+        "phot_g_mean_flux_error": 10.0,
+        "phot_g_n_obs": 50,
+        "phot_bp_mean_mag": 8.4,
+        "phot_bp_mean_flux": 500.0,
+        "phot_bp_mean_flux_error": 10.0,
+        "phot_bp_n_obs": 20,
+        "phot_bp_n_contaminated_transits": 1,
+        "phot_bp_n_blended_transits": 2,
+        "phot_rp_mean_mag": 7.7,
+        "phot_rp_mean_flux": 700.0,
+        "phot_rp_mean_flux_error": 10.0,
+        "phot_rp_n_obs": 20,
+        "phot_rp_n_contaminated_transits": 0,
+        "phot_rp_n_blended_transits": 0,
+        "bp_rp": 0.7,
+        "phot_bp_rp_excess_factor": 1.19,
+    })
+    candidate = GaiaDr3Adapter.parse_row(mapped)
+
+    assert candidate.source_id == "123456789"
+    assert [value.band for value in candidate.measurements] == [
+        "GAIA.G", "GAIA.BP", "GAIA.RP",
+    ]
+    assert candidate.measurements[0].error == pytest.approx(0.01085736)
+    assert candidate.measurements[1].blend_state == "blended"
+
+
 def test_gaia_query_many_uses_bounded_vizier_source_id_lookups():
     client = FakeVizier([gaia_row()])
     adapter = GaiaDr3Adapter()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     contexts = (
         CatalogQueryContext(
             7, "with-gaia", Astrometry(10, -20, 2016),
@@ -209,7 +262,7 @@ def test_gaia_refresh_reuses_identity_source_and_stores_photometry(session_facto
     )
     client = FakeVizier([gaia_row()])
     adapter = GaiaDr3Adapter()
-    adapter.create_client = lambda: client
+    adapter.create_client = lambda server=None: client
     result = CatalogAcquisitionService(session_factory, {"gaia_dr3": adapter}).refresh(
         target.sdbid, "gaia_dr3"
     )

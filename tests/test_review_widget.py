@@ -273,7 +273,7 @@ def test_review_sky_view_marks_identity_candidate_linked_to_sibling_target(sessi
     html = render_review_sky_html(view)
 
     assert point.linked_target_sdbids == (secondary.sdbid,)
-    assert "nearby SDB target" in point.cross_candidate_reason
+    assert "nearby sdb target" in point.cross_candidate_reason
     assert '"linked_target_sdbids"' in html
     assert secondary.sdbid in html
 
@@ -562,7 +562,7 @@ def test_review_sky_html_renders_pm_vectors_as_plotly_trace():
     assert "simbad_main_id_by_target" in html
     assert "simbad_metadata_by_target" in html
     assert html.index("<h3>Immediate SIMBAD relatives</h3>") < html.index(
-        "<h3>Other nearby SDB targets</h3>"
+        "<h3>Other nearby <code>sdb</code> targets</h3>"
     )
     assert 'stellar_or_substellar_component: "stellar"' in html
     assert 'planetary_or_disk: "planet"' in html

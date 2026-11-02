@@ -7,7 +7,11 @@ from astropy.coordinates import SkyCoord
 from astroquery.vizier import Vizier
 
 from .astrometry import angular_separation_arcsec, propagate_to_epoch
-from .astroquery_config import configure_vizier_class
+from .astroquery_config import (
+    VizierMirrorError,
+    configured_vizier_client,
+    query_vizier_mirrors,
+)
 from .providers import (
     Astrometry,
     Candidate,
@@ -265,25 +269,34 @@ class AstroqueryGaia:
 
     def __init__(self, radius_arcsec: float = 10.0, timeout_seconds: float = 30.0):
         self.radius_arcsec = radius_arcsec
+        self.timeout_seconds = timeout_seconds
         # Use the Gaia DR3 VizieR mirror: it is the same astrometric release,
         # supports bounded HTTP timeouts, and avoids long-lived TAP jobs.
-        configure_vizier_class(Vizier)
-        self.client = Vizier(
+        self.client = self._create_client(None)
+
+    def _create_client(self, server: str | None):
+        client = configured_vizier_client(
+            Vizier,
+            server=server,
             columns=["Source", "RA_ICRS", "DE_ICRS", "Plx", "pmRA", "pmDE", "RV", "+_r"],
             row_limit=10,
         )
-        self.client.TIMEOUT = timeout_seconds
+        client.TIMEOUT = self.timeout_seconds
+        return client
 
     def search(self, astrometry: Astrometry) -> list[Candidate]:
         query_position = propagate_to_epoch(astrometry, 2016.0)
         coordinate = SkyCoord(query_position.ra_deg * u.deg, query_position.dec_deg * u.deg, frame="icrs")
         try:
-            tables = self.client.query_region(
-                coordinate,
-                radius=self.radius_arcsec * u.arcsec,
-                catalog=self.catalog,
+            tables = query_vizier_mirrors(
+                self._create_client,
+                lambda client: client.query_region(
+                    coordinate,
+                    radius=self.radius_arcsec * u.arcsec,
+                    catalog=self.catalog,
+                ),
             )
-        except Exception as error:
+        except VizierMirrorError as error:
             raise ProviderError(f"Gaia DR3 query failed: {error}", transient=True) from error
         if not tables:
             return []
