@@ -273,3 +273,45 @@ def test_tycho2_never_queries_unreliable_second_supplement():
     assert "I/259/suppl_2" not in {
         table for table, _epoch in adapter.science_tables
     }
+
+
+def test_tycho2_queries_the_review_radius_for_epoch_incomplete_rows():
+    class RecordingClient:
+        TIMEOUT = None
+
+        def __init__(self):
+            self.radii = []
+
+        def query_region(self, coordinate, *, radius, catalog):
+            self.radii.append(radius.to_value(u.arcsec))
+            return []
+
+    adapter = Tycho2Adapter()
+    client = RecordingClient()
+    adapter.create_client = lambda server=None: client
+
+    adapter.query(CatalogQueryContext(
+        1, "target", Astrometry(10, -20), ("TYC 858-1221-1",),
+    ))
+
+    assert client.radii == [
+        adapter.review_radius_arcsec,
+        adapter.review_radius_arcsec,
+    ]
+
+
+def test_tycho2_expands_cone_for_high_motion_mean_epoch_rows():
+    adapter = Tycho2Adapter()
+    context = CatalogQueryContext(
+        1,
+        "target",
+        Astrometry(
+            10,
+            -20,
+            pm_ra_cosdec_masyr=-1721.728,
+            pm_dec_masyr=854.963,
+        ),
+        ("TYC 5855-2292-1",),
+    )
+
+    assert adapter.query_radius(context) > 18.0

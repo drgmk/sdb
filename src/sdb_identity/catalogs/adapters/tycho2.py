@@ -6,6 +6,7 @@ import astropy.units as u
 from astropy.coordinates import SkyCoord
 
 from ...astrometry import propagate_to_epoch
+from ...astroquery_config import query_vizier_mirrors
 from ..registry import catalog_provider
 from ..types import CatalogCandidate, MeasurementValue
 from ..provenance import (
@@ -58,6 +59,27 @@ class Tycho2Adapter(VizierConeAdapter):
         kind="coordinate_errors",
     )
 
+    def query_radius(self, context: CatalogQueryContext) -> float:
+        """Cover main-table rows whose Tycho proper motion is unavailable.
+
+        Such rows can expose the mean-epoch position (roughly 1991.25) in the
+        otherwise ICRS/J2000 coordinate used for the cone search.  Expand from
+        the normal acceptance radius by the target's motion over that interval,
+        while retaining the ordinary review radius as the floor.
+        """
+
+        review_radius = super().query_radius(context)
+        if not context.astrometry.proper_motion_available:
+            return review_radius
+        motion_arcsec_per_year = math.hypot(
+            context.astrometry.pm_ra_cosdec_masyr,
+            context.astrometry.pm_dec_masyr,
+        ) / 1000.0
+        return max(
+            review_radius,
+            self.radius_arcsec + (2000.0 - 1991.25) * motion_arcsec_per_year,
+        )
+
     @staticmethod
     def display_source_id(source_id: str) -> str:
         value = " ".join(str(source_id).strip().split())
@@ -81,16 +103,14 @@ class Tycho2Adapter(VizierConeAdapter):
     def query(self, context: CatalogQueryContext) -> list[CatalogCandidate]:
         # The main catalog and supplements have different native epochs and
         # search radii; query them explicitly rather than hiding that detail.
-        client = self.create_client()
-        client.TIMEOUT = self.timeout_seconds
         candidates = []
         expected = self.expected_source_ids(context.identifiers)
         queries = tuple(
             (
                 catalog,
                 epoch,
-                self.radius_arcsec if catalog.endswith("/tyc2")
-                else max(10.0, self.radius_arcsec),
+                self.query_radius(context) if catalog.endswith("/tyc2")
+                else max(10.0, self.query_radius(context)),
             )
             for catalog, epoch in self.science_tables
         )
@@ -100,8 +120,11 @@ class Tycho2Adapter(VizierConeAdapter):
                 coordinate = SkyCoord(
                     position.ra_deg * u.deg, position.dec_deg * u.deg
                 )
-                tables = client.query_region(
-                    coordinate, radius=radius * u.arcsec, catalog=catalog
+                tables = query_vizier_mirrors(
+                    self.create_client,
+                    lambda client: self._query_tycho_region(
+                        client, coordinate, radius, catalog,
+                    ),
                 )
                 for table in tables:
                     table_name = (
@@ -136,6 +159,12 @@ class Tycho2Adapter(VizierConeAdapter):
             ) from error
         return self._merge_duplicate_sources(candidates)
 
+    def _query_tycho_region(self, client, coordinate, radius, catalog):
+        client.TIMEOUT = self.timeout_seconds
+        return client.query_region(
+            coordinate, radius=radius * u.arcsec, catalog=catalog
+        )
+
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
     ) -> dict[int, list[CatalogCandidate]]:
@@ -143,17 +172,19 @@ class Tycho2Adapter(VizierConeAdapter):
         result: dict[int, list[CatalogCandidate]] = {
             context.target_id: [] for context in contexts
         }
+        query_radius = max(
+            (self.query_radius(context) for context in contexts),
+            default=self.radius_arcsec,
+        )
         queries = tuple(
             (
                 catalog,
                 epoch,
-                self.radius_arcsec if catalog.endswith("/tyc2")
-                else max(10.0, self.radius_arcsec),
+                query_radius if catalog.endswith("/tyc2")
+                else max(10.0, query_radius),
             )
             for catalog, epoch in self.science_tables
         )
-        client = self.create_client()
-        client.TIMEOUT = self.timeout_seconds
         try:
             for catalog, epoch, radius in queries:
                 for offset in range(0, len(contexts), self.multicone_chunk_size):
@@ -168,8 +199,11 @@ class Tycho2Adapter(VizierConeAdapter):
                         [position.ra_deg for position in positions] * u.deg,
                         [position.dec_deg for position in positions] * u.deg,
                     )
-                    tables = client.query_region(
-                        coordinate, radius=radius * u.arcsec, catalog=catalog
+                    tables = query_vizier_mirrors(
+                        self.create_client,
+                        lambda client: self._query_tycho_region(
+                            client, coordinate, radius, catalog,
+                        ),
                     )
                     for table in tables:
                         table_name = (
