@@ -13,7 +13,7 @@ from .service import SampleService
 @dataclass(frozen=True)
 class SampleAcquisitionResult:
     sample: str
-    owner_username: str
+    owner_username: str | None
     created_sample: bool
     requested_count: int
     succeeded_count: int
@@ -45,7 +45,7 @@ class SampleAcquisitionService:
         name: str,
         target_names,
         *,
-        owner_username: str,
+        owner_username: str | None,
         visibility: str = "private",
         note: str | None = None,
         providers,
@@ -59,6 +59,8 @@ class SampleAcquisitionService:
                 select(Sample).where(Sample.name == clean_name)
             )
         created_sample = existing is None
+        if existing is None and not str(owner_username or "").strip():
+            raise ValueError("an owner is required when creating a sample")
         if existing is not None and existing.owner_username != owner_username:
             raise PermissionError(
                 f"sample {clean_name} belongs to another user"

@@ -253,6 +253,43 @@ def test_sample_acquisition_does_not_leave_new_empty_sample(session_factory):
     }
 
 
+def test_sample_acquisition_requires_owner_only_for_new_sample(
+    session_factory,
+):
+    target, _ = _targets(session_factory)
+
+    class ExistingImporter:
+        def import_many(self, names, *, providers, command):
+            return TargetImportResult(
+                requested_count=1,
+                succeeded_count=1,
+                created_count=0,
+                existing_count=1,
+                failed_count=0,
+                providers=tuple(providers),
+                items=(TargetImportItem(
+                    requested_name="HD 123", status="existing",
+                    target_id=target.target_id, sdbid=target.sdbid,
+                ),),
+                update_summary=None,
+                hierarchy_matches=(),
+            )
+
+    service = SampleAcquisitionService(session_factory, ExistingImporter())
+    with pytest.raises(ValueError, match="owner is required"):
+        service.acquire(
+            "new-ownerless", ("HD 123",), owner_username=None,
+            providers=("simbad",), actor="admin",
+        )
+
+    SampleService(session_factory).create("legacy-ownerless")
+    result = service.acquire(
+        "legacy-ownerless", ("HD 123",), owner_username=None,
+        providers=("simbad",), actor="admin",
+    )
+    assert result.added_members == 1
+
+
 def test_membership_removal_and_readdition_preserve_history(session_factory):
     first, _ = _targets(session_factory)
     samples = SampleService(session_factory)

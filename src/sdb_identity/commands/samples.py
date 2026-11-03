@@ -166,7 +166,10 @@ def register_sample_parser(
     )
     acquire.add_argument("name")
     acquire.add_argument("file")
-    acquire.add_argument("--owner", required=True)
+    acquire.add_argument(
+        "--owner",
+        help="owner for a new sample; omit only for an ownerless existing sample",
+    )
     acquire.add_argument("--note")
     acquire.add_argument(
         "--visibility", choices=("private", "public"), default="private",

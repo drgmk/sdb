@@ -310,6 +310,32 @@ def test_every_export_carries_complete_represented_sample_views(
     assert manifest["samples"][0]["sdbids"] == [first.sdbid, second.sdbid]
 
 
+def test_export_preserves_an_explicitly_selected_empty_sample(
+    session_factory, tmp_path,
+):
+    SampleService(session_factory).create(
+        "empty", owner_username=None, visibility="private",
+    )
+
+    result = PackageExportService(session_factory).export(
+        tmp_path, sample="empty",
+    )
+    manifest = json.loads(
+        (tmp_path / f"export-{result.run_id}-manifest.json").read_text()
+    )
+
+    assert result.selected_target_count == 0
+    assert result.package_count == 0
+    assert manifest["samples"] == [{
+        "name": "empty",
+        "sample_date": None,
+        "note": None,
+        "owner_username": None,
+        "visibility": "private",
+        "sdbids": [],
+    }]
+
+
 def test_export_sample_selection_cli(session_factory, db_path, tmp_path, capsys):
     _sample_with_photometry(session_factory)
     assert main([

@@ -421,7 +421,13 @@ class PackageExportService:
             "exported": sum(item["status"] == "exported" for item in items),
             "skipped": sum(item["status"] == "skipped" for item in items),
             "failed": failed,
-            "samples": _exported_sample_views(self.sessions, output_dir),
+            "samples": _exported_sample_views(
+                self.sessions,
+                output_dir,
+                selected_sample=(
+                    selection.value if selection.kind == "sample" else None
+                ),
+            ),
             "packages": package_rows,
             "items": manifest_items,
         }
@@ -594,6 +600,8 @@ def fit_package_target_ids(report: dict[str, object]) -> set[int]:
 
 def _exported_sample_views(
     session_factory: sessionmaker[Session], output_dir: Path,
+    *,
+    selected_sample: str | None = None,
 ) -> list[dict[str, object]]:
     """Project complete sample memberships represented in an export root."""
     suffix = "-rawphot.txt"
@@ -602,14 +610,17 @@ def _exported_sample_views(
         for path in output_dir.glob(f"*/*{suffix}")
         if path.is_file()
     }
-    if not exported_sdbids:
+    if not exported_sdbids and selected_sample is None:
         return []
 
     service = SampleService(session_factory)
     views = []
     for sample in service.list():
         members = [target.sdbid for target in service.members(sample.name)]
-        if not exported_sdbids.intersection(members):
+        if (
+            sample.name != selected_sample
+            and not exported_sdbids.intersection(members)
+        ):
             continue
         views.append({
             "name": sample.name,
