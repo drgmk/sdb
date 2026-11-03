@@ -8,13 +8,9 @@ import math
 from collections import defaultdict
 from importlib.resources import files
 from string import Template
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
-from ..external_services import (
-    simbad_identifier_route,
-    vizier_catalog_route,
-    vizier_row_route,
-)
+from ..external_services import vizier_catalog_route, vizier_row_route
 from .workspace import (
     TargetWorkspace,
     filtered_queue_rows,
@@ -307,95 +303,6 @@ def render_catalogs_page(
     return render_page("sdb catalog providers", body, base_path=base_path)
 
 
-def _target_external_resources(
-    identifier: str,
-    *,
-    ra_deg: object,
-    dec_deg: object,
-    route_root: str = "",
-) -> list[dict[str, str]]:
-    resources = [{
-        "label": "SIMBAD",
-        "title": "SIMBAD",
-        "url": simbad_identifier_route(identifier, root=route_root),
-    }]
-    if ra_deg is None or dec_deg is None:
-        return resources
-    ra = str(float(ra_deg))
-    dec = str(float(dec_deg))
-    coordinate = f"{ra} {dec}"
-    comma_coordinate = f"{ra},{dec}"
-    resources.extend([
-        {
-            "label": "CDS",
-            "title": "CDS Portal",
-            "url": (
-                "https://cdsportal.u-strasbg.fr/?"
-                + urlencode({"target": coordinate})
-            ),
-        },
-        {
-            "label": "CASSIS",
-            "title": "Cornell Atlas of Spitzer IRS Sources",
-            "url": (
-                "https://cassis.sirtf.com/atlas/cgi/radec.py?"
-                + urlencode({"ra": ra, "dec": dec, "radius": 20})
-            ),
-        },
-        {
-            "label": "Finder",
-            "title": "IRSA Finder Chart",
-            "url": (
-                "https://irsa.ipac.caltech.edu/applications/finderchart/"
-                "servlet/api?"
-                + urlencode({
-                    "mode": "getResult",
-                    "locstr": comma_coordinate,
-                })
-            ),
-        },
-        {
-            "label": "Spitzer",
-            "title": "Spitzer Heritage Archive",
-            "url": (
-                "https://sha.ipac.caltech.edu/applications/Spitzer/SHA/?"
-                + urlencode({
-                    "api": "search",
-                    "searchoption": "POSITION",
-                    "sr": "180s",
-                    "WorldPt": f"{ra};{dec};EQ_J2000",
-                    "execute": "true",
-                })
-            ),
-        },
-        {
-            "label": "MAST",
-            "title": "MAST Portal",
-            "url": (
-                "https://mast.stsci.edu/portal/Mashup/Clients/Mast/"
-                "Portal.html?"
-                + urlencode({"searchQuery": comma_coordinate})
-            ),
-        },
-        {
-            "label": "ESASky",
-            "title": "ESASky",
-            "url": (
-                "https://sky.esa.int/?"
-                + urlencode({
-                    "action": "goto",
-                    "fov": "0.25",
-                    "cooframe": "J2000",
-                    "sci": "true",
-                    "hips": "AllWISE color",
-                    "target": coordinate,
-                })
-            ),
-        },
-    ])
-    return resources
-
-
 def render_target_page(
     workspace: TargetWorkspace,
     *,
@@ -420,7 +327,6 @@ def render_target_page(
     spectral_product_count = workspace.spectral_product_count
     spectral_candidate_count = workspace.spectral_candidate_count
     spectral_review = workspace.spectral_review
-    target_position = workspace.target_position
     target = next(
         (row for row in graph["targets"] if row["sdbid"] == sdbid),
         None,
@@ -463,18 +369,6 @@ def render_target_page(
         return _e(label)
 
     requested_target_label = simbad_main_ids.get(sdbid, display_name or sdbid)
-    target_position = target_position or {}
-    external_resources = _target_external_resources(
-        requested_target_label,
-        ra_deg=target_position.get("ra2000_deg"),
-        dec_deg=target_position.get("dec2000_deg"),
-        route_root=base_path,
-    )
-    external_resource_html = "".join(
-        f"<a class='external-resource' href='{_e(row['url'])}' target='_blank' "
-        f"rel='noopener' title='{_e(row['title'])}'>{_e(row['label'])}</a>"
-        for row in external_resources
-    )
     catalog_coverage = catalog_coverage or []
     coverage_missing = sum(
         len(row["missing_providers"]) for row in catalog_coverage
@@ -763,19 +657,22 @@ def render_target_page(
         sdf_links=(
             ""
             if sdf_base_url is None else (
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SED</a></span>'
-                f'<span><a href="{_e(sdf_base_url.rstrip("/") + "/admin/target/" + quote(sdbid))}">Fit config</a></span>'
+                f'<a href="{_e(sdf_base_url.rstrip("/") + "/target/" + quote(sdbid))}">SED</a>'
+                f'<a href="{_e(sdf_base_url.rstrip("/") + "/admin/target/" + quote(sdbid))}">Fit config</a>'
             )
         ),
         target_heading=(
-            (f"{_e(display_name)} · " if display_name else "")
-            + f"<code>{_e(sdbid)}</code>"
+            _e(display_name) if display_name else f"<code>{_e(sdbid)}</code>"
         ),
         target_role=_e(target["role"]),
         target_state=_e(target["state"]),
         readiness_text=readiness_text,
         navigation=navigation_html,
-        external_resources=external_resource_html,
+        action_attention_class=(
+            "needs-attention"
+            if spectral_review or coverage_missing or target["role"] == "unspecified"
+            else ""
+        ),
         spectra_label=_e(
             f"Spectra {spectral_product_count}"
             + (

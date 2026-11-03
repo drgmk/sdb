@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..catalogs.provenance import vizier_entry_url
+from .external_links import target_external_resources
 from .sed import build_review_sed
 from .sky_view import ReviewSkyView
 
@@ -76,6 +77,28 @@ def render_review_sky_html(
 
     payload = _view_payload(view)
     title = f"sdb review sky view: {view.sdbid}"
+    system_context = view.system_context or {}
+    display_ids = system_context.get("simbad_main_id_by_target", {})
+    metadata_by_target = system_context.get("simbad_metadata_by_target", {})
+    metadata = metadata_by_target.get(view.sdbid, {})
+    identifier = (
+        display_ids.get(view.sdbid)
+        or metadata.get("main_id")
+        or view.sdbid
+    )
+    external_resources = target_external_resources(
+        str(identifier),
+        ra_deg=view.center_ra_deg,
+        dec_deg=view.center_dec_deg,
+        route_root=base_path,
+    )
+    target_resource_html = "<span aria-hidden='true'> · </span>".join(
+        f'<a class="external-resource" '
+        f'href="{html.escape(row["url"], quote=True)}" target="_blank" '
+        f'rel="noopener" title="{html.escape(row["title"], quote=True)}">'
+        f'{html.escape(row["label"])}</a>'
+        for row in external_resources
+    )
     status_colors = {
         "target": "#111827",
         "nearby": "#0f766e",
@@ -572,6 +595,8 @@ def render_review_sky_html(
     .tree-link.dimmed {{ opacity: 0.35; }}
     .system-section {{ margin-top: 0; padding-top: 0; border-top: 0; }}
     .system-row {{ margin: 8px 0; padding-left: 10px; border-left: 2px solid var(--grid); }}
+    .target-resources {{ display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 7px 0 18px 10px; font-size: 0.82rem; }}
+    .target-resources a {{ white-space: nowrap; }}
     .system-name {{ font-weight: 700; }}
     .system-properties {{ margin-top: 3px; }}
     .system-radius-control {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
@@ -597,6 +622,7 @@ def render_review_sky_html(
     <aside class="panel context-panel">
       <h2>Current target</h2>
       <div id="current-target" class="muted">No current target summary.</div>
+      <nav class="target-resources" aria-label="External target resources">{target_resource_html}</nav>
       <h2>System context</h2>
       <div id="system-context" class="muted">No system context for this target.</div>
       <h2>Catalog hierarchy &amp; components</h2>

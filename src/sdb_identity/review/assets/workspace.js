@@ -1001,3 +1001,9 @@ document.getElementById('apply-spectral-decision').addEventListener('click',asyn
     button.disabled=false;
   }
 });
+document.querySelectorAll('.target-actions-menu>button').forEach(button=>{
+  button.addEventListener('click',()=>{
+    const menu=button.closest('.target-actions');
+    if(menu)menu.removeAttribute('open');
+  });
+});

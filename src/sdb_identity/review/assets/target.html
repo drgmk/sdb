@@ -1,21 +1,28 @@
 <main class="live-workspace">
   <header class="live-header">
-    <span><a href="/">Home</a></span>
-    <span><a href="$back_url">← readiness queue</a></span>
-    <span><a href="$review_root/catalogs">Catalogs</a></span>
-    <span><a href="/docs">Docs</a></span>
-    $sdf_links
-    <strong>$target_heading</strong>
-    <span class="muted">$target_role/$target_state · $readiness_text</span>
-    $navigation
-    <div class="header-actions">
-      $external_resources
-      <button id="spectra-products" class="$spectra_class" type="button">$spectra_label</button>
-      <button id="export-target" type="button"$export_disabled title="$export_title">Update SED</button>
-      <button id="nearby-import" type="button"$nearby_import_disabled title="$nearby_import_title">Import nearby</button>
-      <button id="catalog-coverage" class="$coverage_class" type="button">$coverage_label</button>
-      <button id="classify-target" class="$role_button_class" type="button">$role_button_label</button>
+    <nav class="site-navigation" aria-label="Site navigation">
+      <a href="/">Home</a>
+      <a href="/samples">Samples</a>
+      <a href="/docs">Docs</a>
+      <a href="$back_url">Data review</a>
+      <a href="$review_root/catalogs">Catalogs</a>
+    </nav>
+    <div class="review-target-summary">
+      <strong title="$sdbid">$target_heading</strong>
+      <span class="muted">$target_role/$target_state · $readiness_text</span>
     </div>
+    $navigation
+    <nav class="target-navigation" aria-label="Target pages">$sdf_links</nav>
+    <details class="target-actions $action_attention_class">
+      <summary>Actions</summary>
+      <div class="target-actions-menu">
+        <button id="spectra-products" class="$spectra_class" type="button">$spectra_label</button>
+        <button id="export-target" type="button"$export_disabled title="$export_title">Update SED</button>
+        <button id="nearby-import" type="button"$nearby_import_disabled title="$nearby_import_title">Import nearby</button>
+        <button id="catalog-coverage" class="$coverage_class" type="button">$coverage_label</button>
+        <button id="classify-target" class="$role_button_class" type="button">$role_button_label</button>
+      </div>
+    </details>
   </header>
   <iframe id="sky-review" title="Sky and system review for $sdbid" src="$review_root/target/$quoted_sdbid/sky"></iframe>
   <aside id="assignment-drawer" class="assignment-drawer" hidden>

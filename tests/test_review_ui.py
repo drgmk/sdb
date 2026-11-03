@@ -295,20 +295,9 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
     assert "sdb-review-selection" in workspace.text
     assert "Decide target role" not in workspace.text
     assert "Change target role" in workspace.text
-    assert workspace.text.count("class='external-resource'") == 7
-    assert workspace.text.index("class='external-resource'") < workspace.text.index(
-        'id="catalog-coverage"'
-    )
-    assert (
-        "/external/simbad/id?name=HD+TEST+AB"
-        in workspace.text
-    )
-    assert "https://cdsportal.u-strasbg.fr/?target=10.0+-20.0" in workspace.text
-    assert "cassis.sirtf.com/atlas/cgi/radec.py?ra=10.0" in workspace.text
-    assert "locstr=10.0%2C-20.0" in workspace.text
-    assert "WorldPt=10.0%3B-20.0%3BEQ_J2000" in workspace.text
-    assert "searchQuery=10.0%2C-20.0" in workspace.text
-    assert "hips=AllWISE+color" in workspace.text
+    assert "class='external-resource'" not in workspace.text
+    assert 'class="target-actions ' in workspace.text
+    assert '<summary>Actions</summary>' in workspace.text
     assert "Physical / fitted model" in workspace.text
     assert "Composite / measurement scope" in workspace.text
     assert ".drawer-open .live-workspace iframe" in workspace.text
@@ -350,6 +339,15 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
 
     sky = client.get(f"/target/{system.sdbid}/sky?radius=42")
     assert sky.status_code == 200
+    assert sky.text.count('class="external-resource"') == 7
+    assert 'aria-label="External target resources"' in sky.text
+    assert "/external/simbad/id?name=HD+TEST+AB" in sky.text
+    assert "https://cdsportal.u-strasbg.fr/?target=10.0+-20.0" in sky.text
+    assert "cassis.sirtf.com/atlas/cgi/radec.py?ra=10.0" in sky.text
+    assert "locstr=10.0%2C-20.0" in sky.text
+    assert "WorldPt=10.0%3B-20.0%3BEQ_J2000" in sky.text
+    assert "searchQuery=10.0%2C-20.0" in sky.text
+    assert "hips=AllWISE+color" in sky.text
     assert '<body class="embedded">' in sky.text
     assert '"radius_arcsec": 42.0' in sky.text
     assert 'id="system-context-radius-form"' in sky.text

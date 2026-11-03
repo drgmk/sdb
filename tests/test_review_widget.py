@@ -553,6 +553,10 @@ def test_review_sky_html_renders_pm_vectors_as_plotly_trace():
     assert html.index("<h2>Current target</h2>") < html.index(
         "<h2>System context</h2>"
     )
+    assert 'aria-label="External target resources"' in html
+    assert html.index('aria-label="External target resources"') < html.index(
+        "<h2>System context</h2>"
+    )
     assert 'class="external-actions"' not in html
     assert 'id="current-target-simbad"' not in html
     assert '!target.is_requested_target && !relativeTargetIds.has(target.sdbid)' in html
