@@ -15,7 +15,7 @@ from sdb_identity.models.catalogs import NormalizedMeasurement
 from sdb_identity.models.exports import ExportItem, ExportRun
 from sdb_identity.models.identity import ExternalIdentifier
 from sdb_identity.joint_fit import read_joint_fit
-from sdb_identity.package_export import PackageExportService
+from sdb_identity.package_export import PackageExportService, write_sample_catalog
 from sdb_identity.photometry.assignments import (
     assign_measurement_target,
     set_measurement_eligibility,
@@ -88,6 +88,11 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
         "visibility": "private",
         "sdbids": [target.sdbid],
     }]
+    sample_catalog = json.loads(
+        (tmp_path / "samples.json").read_text(encoding="utf-8")
+    )
+    assert sample_catalog["schema"] == "sdb-sample-catalog"
+    assert sample_catalog["samples"] == manifest["samples"]
     assert manifest["packages"][0]["directory"] == target.sdbid
     assert manifest["packages"][0]["joint_fit"] is None
     assert manifest["packages"][0]["identities"]["path"] == (
@@ -109,7 +114,6 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
             target.sdbid: {"aliases": ["HD     38"]},
         },
     }
-
     output = tmp_path / target.sdbid / f"{target.sdbid}-rawphot.txt"
     table = Table.read(output, format="ascii.ipac")
     assert list(table["Lim"]) == [0, 0, 1]
@@ -133,6 +137,24 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     assert run.status == "completed"
     assert item.status == "exported"
     assert tuple(summary) == (1, 1, 0)
+
+
+def test_sample_catalog_refresh_removes_deleted_sample(
+    session_factory, tmp_path,
+):
+    target = _sample_with_photometry(session_factory)
+    PackageExportService(session_factory).export(tmp_path, sample="science")
+    samples = SampleService(session_factory)
+    samples.remove("science", target.sdbid, actor="grant", reason="done")
+    assert samples.delete_if_empty("science", actor="grant").deleted is True
+
+    result = write_sample_catalog(session_factory, tmp_path)
+
+    assert result["sample_count"] == 0
+    payload = json.loads(
+        (tmp_path / "samples.json").read_text(encoding="utf-8")
+    )
+    assert payload["samples"] == []
 
 
 def test_package_export_writes_external_product_resources(

@@ -436,6 +436,13 @@ class PackageExportService:
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         temporary.replace(manifest_path)
+        _write_sample_catalog(
+            self.sessions,
+            output_dir,
+            selected_sample=(
+                selection.value if selection.kind == "sample" else None
+            ),
+        )
 
         successful_package_ids = {
             row["package_id"] for row in package_rows
@@ -634,6 +641,46 @@ def _exported_sample_views(
             "sdbids": members,
         })
     return views
+
+
+def write_sample_catalog(
+    session_factory: sessionmaker[Session], output_dir: str | Path,
+) -> dict[str, object]:
+    """Atomically refresh the lightweight sample view for an export root."""
+
+    root = Path(output_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with _exclusive_export_lock(root):
+        return _write_sample_catalog(session_factory, root)
+
+
+def _write_sample_catalog(
+    session_factory: sessionmaker[Session], output_dir: Path, *,
+    selected_sample: str | None = None,
+) -> dict[str, object]:
+    samples = _exported_sample_views(
+        session_factory,
+        output_dir,
+        selected_sample=selected_sample,
+    )
+    path = output_dir / "samples.json"
+    payload = {
+        "schema": "sdb-sample-catalog",
+        "schema_version": 1,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "samples": samples,
+    }
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return {
+        "path": str(path),
+        "sample_count": len(samples),
+        "generated_at": payload["generated_at"],
+    }
 
 
 def _package_observations(

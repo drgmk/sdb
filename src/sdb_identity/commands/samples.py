@@ -53,6 +53,24 @@ def register_sample_parser(
     )
     add_actor_argument(delete_sample)
     add_reason_argument(delete_sample)
+    delete_empty = add_parser(
+        subcommands,
+        "delete-if-empty",
+        "Delete a sample only when it has no current members.",
+        "Performs the emptiness check and audited deletion in one database "
+        "transaction. Targets and their data are never deleted.",
+    )
+    delete_empty.add_argument("name")
+    add_actor_argument(delete_empty)
+    add_reason_argument(delete_empty)
+    catalog = add_parser(
+        subcommands,
+        "catalog",
+        "Publish the current sample views for an export root.",
+        "Writes a small atomic samples.json projection without re-exporting "
+        "target fitting packages.",
+    )
+    catalog.add_argument("--output-dir", required=True)
     set_metadata = add_parser(
         subcommands,
         "set",
@@ -215,6 +233,19 @@ def run_sample_command(context: CliContext) -> int:
                 reason=args.reason,
             )
             print(context.json(asdict(value)))
+        elif args.sample_command == "delete-if-empty":
+            value = service.delete_if_empty(
+                args.name,
+                actor=args.actor,
+                reason=args.reason,
+            )
+            data = asdict(value)
+            print(context.json(data))
+        elif args.sample_command == "catalog":
+            from ..package_export import write_sample_catalog
+
+            value = write_sample_catalog(sessions, args.output_dir)
+            print(context.json(value, sort_keys=True))
         elif args.sample_command == "set":
             value = service.set_metadata(
                 args.name,

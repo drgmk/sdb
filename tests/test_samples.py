@@ -126,6 +126,32 @@ def test_sample_delete_uses_suggested_reason(session_factory):
     assert result.reason == "Deleted sample empty"
 
 
+def test_sample_delete_if_empty_preserves_nonempty_then_deletes_empty(
+    session_factory,
+):
+    target, _ = _targets(session_factory)
+    samples = SampleService(session_factory)
+    samples.create("temporary")
+    samples.add("temporary", target.sdbid, actor="grant", reason="selected")
+
+    retained = samples.delete_if_empty("temporary", actor="grant")
+
+    assert retained.deleted is False
+    assert retained.member_count == 1
+    assert retained.deletion is None
+    assert [value.name for value in samples.list()] == ["temporary"]
+
+    samples.remove("temporary", target.sdbid, actor="grant", reason="done")
+    removed = samples.delete_if_empty("temporary", actor="grant")
+
+    assert removed.deleted is True
+    assert removed.member_count == 0
+    assert removed.deletion is not None
+    assert removed.deletion.reason == "Deleted empty sample temporary"
+    assert removed.deletion.membership_action_count == 2
+    assert samples.list() == []
+
+
 def test_sample_owner_must_be_an_enabled_registered_user(session_factory):
     users = UserService(session_factory)
     users.add("disabled@example.com")
@@ -374,6 +400,36 @@ def test_sample_cli_delete_requires_confirmation_and_reports_counts(
     assert result["membership_action_count"] == 1
     assert result["grant_count"] == 0
     assert result["reason"] == "No longer needed"
+    assert samples.list() == []
+
+
+def test_sample_cli_delete_if_empty_reports_retained_and_deleted(
+    db_path, capsys,
+):
+    sessions = make_session_factory(db_path)
+    target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
+    samples = SampleService(sessions)
+    samples.create("working")
+    samples.add("working", target.sdbid, actor="grant", reason="selected")
+
+    assert main([
+        "--database", str(db_path), "sample", "delete-if-empty", "working",
+        "--actor", "grant",
+    ]) == 0
+    retained = json.loads(capsys.readouterr().out)
+    assert retained == {
+        "deleted": False, "deletion": None,
+        "member_count": 1, "name": "working",
+    }
+
+    samples.remove("working", target.sdbid, actor="grant", reason="done")
+    assert main([
+        "--database", str(db_path), "sample", "delete-if-empty", "working",
+        "--actor", "grant",
+    ]) == 0
+    removed = json.loads(capsys.readouterr().out)
+    assert removed["deleted"] is True
+    assert removed["deletion"]["name"] == "working"
     assert samples.list() == []
 
 

@@ -43,6 +43,14 @@ class SampleDeletionSummary:
     reason: str
 
 
+@dataclass(frozen=True)
+class EmptySampleDeletionSummary:
+    name: str
+    deleted: bool
+    member_count: int
+    deletion: SampleDeletionSummary | None = None
+
+
 def sample_references(path: str | Path) -> tuple[str, ...]:
     """Read one-per-line text or the established CSV/TSV sample format."""
 
@@ -135,50 +143,81 @@ class SampleService:
                 reason=reason,
                 suggested_reason=f"Deleted sample {sample.name}",
             )
+            return self._delete(session, sample, decision)
+
+    def delete_if_empty(
+        self, name: str, *, actor: str | None, reason: str | None = None,
+    ) -> EmptySampleDeletionSummary:
+        """Atomically delete a sample only when it has no current members."""
+
+        with self.sessions.begin() as session:
+            sample = self._sample(session, name)
             member_count = self._member_count(session, sample.id)
-            action_count = session.scalar(
-                select(func.count(SampleMembershipAction.id)).where(
-                    SampleMembershipAction.sample_id == sample.id
+            if member_count:
+                return EmptySampleDeletionSummary(
+                    name=sample.name,
+                    deleted=False,
+                    member_count=member_count,
                 )
-            ) or 0
-            grant_count = session.scalar(
-                select(func.count()).select_from(SampleGrant).where(
-                    SampleGrant.sample_id == sample.id
-                )
-            ) or 0
-            audit = SampleDeletion(
-                sample_id=sample.id,
-                name=sample.name,
-                sample_date=sample.sample_date,
-                note=sample.note,
-                owner_username=sample.owner_username,
-                visibility=sample.visibility,
-                member_count=member_count,
-                membership_action_count=action_count,
-                grant_count=grant_count,
-                actor=decision.actor,
-                reason=decision.reason,
+            decision = DecisionContext.resolve(
+                actor=actor,
+                reason=reason,
+                suggested_reason=f"Deleted empty sample {sample.name}",
             )
-            session.add(audit)
-            session.flush()
-            deletion_id = audit.id
-            session.execute(delete(SampleGrant).where(
-                SampleGrant.sample_id == sample.id
-            ))
-            session.execute(delete(SampleMembershipAction).where(
+            deletion = self._delete(session, sample, decision)
+            return EmptySampleDeletionSummary(
+                name=deletion.name,
+                deleted=True,
+                member_count=0,
+                deletion=deletion,
+            )
+
+    @staticmethod
+    def _delete(session, sample, decision) -> SampleDeletionSummary:
+        member_count = SampleService._member_count(session, sample.id)
+        action_count = session.scalar(
+            select(func.count(SampleMembershipAction.id)).where(
                 SampleMembershipAction.sample_id == sample.id
-            ))
-            session.delete(sample)
-            return SampleDeletionSummary(
-                deletion_id=deletion_id,
-                sample_id=sample.id,
-                name=sample.name,
-                member_count=member_count,
-                membership_action_count=action_count,
-                grant_count=grant_count,
-                actor=decision.actor,
-                reason=decision.reason,
             )
+        ) or 0
+        grant_count = session.scalar(
+            select(func.count()).select_from(SampleGrant).where(
+                SampleGrant.sample_id == sample.id
+            )
+        ) or 0
+        audit = SampleDeletion(
+            sample_id=sample.id,
+            name=sample.name,
+            sample_date=sample.sample_date,
+            note=sample.note,
+            owner_username=sample.owner_username,
+            visibility=sample.visibility,
+            member_count=member_count,
+            membership_action_count=action_count,
+            grant_count=grant_count,
+            actor=decision.actor,
+            reason=decision.reason,
+        )
+        session.add(audit)
+        session.flush()
+        result = SampleDeletionSummary(
+            deletion_id=audit.id,
+            sample_id=sample.id,
+            name=sample.name,
+            member_count=member_count,
+            membership_action_count=action_count,
+            grant_count=grant_count,
+            actor=decision.actor,
+            reason=decision.reason,
+        )
+        session.execute(delete(SampleGrant).where(
+            SampleGrant.sample_id == sample.id
+        ))
+        session.execute(delete(SampleMembershipAction).where(
+            SampleMembershipAction.sample_id == sample.id
+        ))
+        session.delete(sample)
+        return result
 
     def grant(self, name: str, username: str) -> SampleGrant:
         with self.sessions.begin() as session:
