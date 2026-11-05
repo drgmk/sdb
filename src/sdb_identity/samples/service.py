@@ -223,10 +223,16 @@ class SampleService:
         with self.sessions.begin() as session:
             sample = self._sample(session, name)
             user = self._required_user(session, username)
+            if user.username == sample.owner_username:
+                raise ValueError(
+                    f"{user.username} is already the owner of sample "
+                    f"{sample.name}"
+                )
             key = (sample.id, user.username)
             if session.get(SampleGrant, key) is not None:
                 raise ValueError(
-                    f"{user.username} already has access to sample {sample.name}"
+                    f"{user.username} is already a collaborator on sample "
+                    f"{sample.name}"
                 )
             value = SampleGrant(sample_id=sample.id, username=user.username)
             session.add(value)

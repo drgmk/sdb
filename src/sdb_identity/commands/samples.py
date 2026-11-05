@@ -97,16 +97,16 @@ def register_sample_parser(
         command = add_parser(
             subcommands,
             action,
-            f"{'Grant' if action == 'share' else 'Remove'} sample access.",
-            "Access grants affect only the sample grouping; individual public "
-            "SED pages retain their existing visibility.",
+            f"{'Add' if action == 'share' else 'Remove'} a sample collaborator.",
+            "Collaborators can view and edit the sample grouping. Individual "
+            "public SED pages retain their existing visibility.",
         )
         command.add_argument("name")
         command.add_argument("username")
     grants = add_parser(
         subcommands,
         "grants",
-        "List users explicitly granted access to a sample.",
+        "List a sample's collaborators.",
         "The owner and administrators are implicit and are not repeated here.",
     )
     grants.add_argument("name")

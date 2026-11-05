@@ -64,6 +64,9 @@ def test_sample_owner_visibility_and_explicit_grants(session_factory):
     assert grant.username == "reader@example.com"
     assert samples.grants("private-list") == ["reader@example.com"]
 
+    with pytest.raises(ValueError, match="already the owner"):
+        samples.grant("private-list", "owner@example.com")
+
     samples.revoke("private-list", "reader@example.com")
     assert samples.grants("private-list") == []
 
