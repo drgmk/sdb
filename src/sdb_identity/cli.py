@@ -6,6 +6,7 @@ import sys
 
 from .commands.alma import register_alma_parser, run_alma_command
 from .commands.batch import BATCH_COMMANDS, register_batch_parsers, run_batch_command
+from .commands.backup import register_backup_parser, run_backup_command
 from .commands.cache import register_cache_parser, run_cache_command
 from .commands.catalogs import (
     CATALOG_COMMANDS,
@@ -120,6 +121,7 @@ def parser() -> argparse.ArgumentParser:
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
     )
     register_export_parsers(commands, _add_parser)
+    register_backup_parser(commands, _add_parser)
     register_maintenance_parser(commands, _add_parser)
     register_update_parser(commands, _add_parser)
     register_alma_parser(commands, _add_parser)
@@ -160,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
 
     reporter = ProgressReporter.for_cli(quiet=args.quiet, force=args.progress)
     context = CliContext.from_args(args, reporter)
+    if args.command == "backup":
+        return run_backup_command(context)
     if args.command == "maintenance":
         return run_maintenance_command(context)
     if args.command == "cache":
