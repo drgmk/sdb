@@ -172,6 +172,7 @@ def _run_add(context: CliContext) -> int:
                         context.reference_database_path,
                         reporter=context.reporter,
                     ),
+                    reporter=context.reporter,
                 ).import_many(
                     [args.name],
                     providers=providers,

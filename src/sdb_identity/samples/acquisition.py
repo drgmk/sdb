@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..models.samples import Sample
+from ..progress import NULL_PROGRESS
 from ..target_import import TargetImportResult, TargetImportService
 from .service import SampleService
 
@@ -77,6 +78,9 @@ class SampleAcquisitionService:
         ]
         membership = {"added": 0, "skipped": 0}
         if successful:
+            getattr(self.target_import, "reporter", NULL_PROGRESS).step(
+                f"Adding {len(successful)} resolved targets to the sample"
+            )
             if existing is None:
                 self.samples.create(
                     clean_name,

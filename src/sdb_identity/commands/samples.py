@@ -378,6 +378,7 @@ def run_sample_command(context: CliContext) -> int:
                     reporter=context.reporter,
                 ),
                 hierarchy_service=HierarchyMatchingService(sessions),
+                reporter=context.reporter,
             )
             with context.provider_output():
                 result = SampleAcquisitionService(

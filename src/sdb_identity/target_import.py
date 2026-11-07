@@ -12,6 +12,7 @@ from .ingestion import TargetIngestionPlan
 from .models.identity import ExternalIdentifier, Target
 from .models.metadata import MetadataRun, SimbadMetadata
 from .providers import Astrometry, SimbadDiscoveryProvider
+from .progress import NULL_PROGRESS, ProgressReporter
 from .identifiers import normalize_identifier
 from .service import AddRequest, IdentityService, UnresolvedTarget
 from .update import UpdateService, UpdateSummary
@@ -198,11 +199,13 @@ class TargetImportService:
         identity_service: IdentityService,
         update_service: UpdateService,
         hierarchy_service: HierarchyMatchingService | None = None,
+        reporter: ProgressReporter | None = None,
     ):
         self.sessions = session_factory
         self.identity = identity_service
         self.update = update_service
         self.hierarchy = hierarchy_service or HierarchyMatchingService(session_factory)
+        self.reporter = reporter or NULL_PROGRESS
         self.plan = TargetIngestionPlan(
             identity=self.identity,
             update=self.update,
@@ -230,7 +233,12 @@ class TargetImportService:
             raise ValueError("at least one provider is required")
         items = []
         successful_sdbids = []
-        for name in requested:
+        for name in self.reporter.iter(
+            requested,
+            desc="Resolving sample identifiers",
+            total=len(requested),
+            unit="target",
+        ):
             with self.sessions() as session:
                 local_targets = resolve_targets(session, name)
             if len(local_targets) == 1:
@@ -276,6 +284,9 @@ class TargetImportService:
             successful_sdbids.append(added.sdbid)
 
         unique_sdbids = tuple(dict.fromkeys(successful_sdbids))
+        self.reporter.step(
+            f"Updating configured providers for {len(unique_sdbids)} targets"
+        )
         followup = self.plan.follow_up(
             unique_sdbids,
             providers=selected_providers,
