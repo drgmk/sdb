@@ -67,13 +67,20 @@ class SampleAcquisitionService:
                 f"sample {clean_name} belongs to another user"
             )
 
-        imported = self.target_import.import_many(
-            target_names,
-            providers=providers,
-            command=command,
+        identify_many = getattr(self.target_import, "identify_many", None)
+        follow_up_many = getattr(self.target_import, "follow_up_many", None)
+        staged = identify_many is not None and follow_up_many is not None
+        identified = (
+            identify_many(target_names, command=command)
+            if staged
+            else self.target_import.import_many(
+                target_names,
+                providers=providers,
+                command=command,
+            )
         )
         successful = [
-            item.sdbid for item in imported.items
+            item.sdbid for item in identified.items
             if item.status != "failed" and item.sdbid is not None
         ]
         membership = {"added": 0, "skipped": 0}
@@ -98,6 +105,11 @@ class SampleAcquisitionService:
                     f"sample {clean_name}"
                 ),
             )
+        imported = (
+            follow_up_many(identified, providers=providers)
+            if staged
+            else identified
+        )
         return SampleAcquisitionResult(
             sample=clean_name,
             owner_username=owner_username,

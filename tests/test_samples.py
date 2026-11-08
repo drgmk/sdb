@@ -282,6 +282,48 @@ def test_sample_acquisition_does_not_leave_new_empty_sample(session_factory):
     }
 
 
+def test_sample_acquisition_commits_members_before_provider_follow_up(
+    session_factory,
+):
+    target, _ = _targets(session_factory)
+    UserService(session_factory).add("alice@example.com")
+
+    class InterruptedImporter:
+        def identify_many(self, names, *, command):
+            return TargetImportResult(
+                requested_count=1,
+                succeeded_count=1,
+                created_count=0,
+                existing_count=1,
+                failed_count=0,
+                providers=(),
+                items=(TargetImportItem(
+                    requested_name="HD 123", status="existing",
+                    target_id=target.target_id, sdbid=target.sdbid,
+                ),),
+                update_summary=None,
+                hierarchy_matches=(),
+            )
+
+        def follow_up_many(self, identified, *, providers):
+            members = SampleService(session_factory).members("durable-list")
+            assert [value.sdbid for value in members] == [target.sdbid]
+            raise TimeoutError("provider refresh interrupted")
+
+    with pytest.raises(TimeoutError, match="provider refresh interrupted"):
+        SampleAcquisitionService(
+            session_factory, InterruptedImporter(),
+        ).acquire(
+            "durable-list", ("HD 123",),
+            owner_username="alice@example.com",
+            providers=("simbad", "2mass"),
+            actor="alice@example.com",
+        )
+
+    summary = {value.name: value for value in SampleService(session_factory).list()}
+    assert summary["durable-list"].member_count == 1
+
+
 def test_sample_acquisition_requires_owner_only_for_new_sample(
     session_factory,
 ):

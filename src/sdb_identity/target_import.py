@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Iterable
 
 from sqlalchemy import select
@@ -220,19 +220,27 @@ class TargetImportService:
         command: str = "target import",
         hierarchy_radius_arcsec: float = 30.0,
     ) -> TargetImportResult:
+        identified = self.identify_many(names, command=command)
+        return self.follow_up_many(
+            identified,
+            providers=providers,
+            hierarchy_radius_arcsec=hierarchy_radius_arcsec,
+        )
+
+    def identify_many(
+        self,
+        names: Iterable[str],
+        *,
+        command: str = "target import",
+    ) -> TargetImportResult:
+        """Resolve and persist targets without waiting for provider coverage."""
+
         requested = tuple(dict.fromkeys(
             str(name).strip() for name in names if str(name).strip()
         ))
         if not requested:
             raise ValueError("at least one target name is required")
-        selected_providers = tuple(dict.fromkeys(
-            str(provider).strip() for provider in providers
-            if str(provider).strip()
-        ))
-        if not selected_providers:
-            raise ValueError("at least one provider is required")
         items = []
-        successful_sdbids = []
         for name in self.reporter.iter(
             requested,
             desc="Resolving sample identifiers",
@@ -250,7 +258,6 @@ class TargetImportService:
                     sdbid=target.sdbid,
                     astrometry_source="sdb",
                 ))
-                successful_sdbids.append(target.sdbid)
                 continue
             if len(local_targets) > 1:
                 items.append(TargetImportItem(
@@ -281,9 +288,37 @@ class TargetImportService:
                 sdbid=added.sdbid,
                 astrometry_source=added.astrometry_source,
             ))
-            successful_sdbids.append(added.sdbid)
+        return TargetImportResult(
+            requested_count=len(requested),
+            succeeded_count=sum(item.status != "failed" for item in items),
+            created_count=sum(item.status == "created" for item in items),
+            existing_count=sum(item.status == "existing" for item in items),
+            failed_count=sum(item.status == "failed" for item in items),
+            providers=(),
+            items=tuple(items),
+            update_summary=None,
+            hierarchy_matches=(),
+        )
 
-        unique_sdbids = tuple(dict.fromkeys(successful_sdbids))
+    def follow_up_many(
+        self,
+        identified: TargetImportResult,
+        *,
+        providers: Iterable[str],
+        hierarchy_radius_arcsec: float = 30.0,
+    ) -> TargetImportResult:
+        """Ensure provider coverage for an already-persisted import result."""
+
+        selected_providers = tuple(dict.fromkeys(
+            str(provider).strip() for provider in providers
+            if str(provider).strip()
+        ))
+        if not selected_providers:
+            raise ValueError("at least one provider is required")
+        unique_sdbids = tuple(dict.fromkeys(
+            item.sdbid for item in identified.items
+            if item.status != "failed" and item.sdbid is not None
+        ))
         self.reporter.step(
             f"Updating configured providers for {len(unique_sdbids)} targets"
         )
@@ -292,14 +327,9 @@ class TargetImportService:
             providers=selected_providers,
             hierarchy_radius_arcsec=hierarchy_radius_arcsec,
         )
-        return TargetImportResult(
-            requested_count=len(requested),
-            succeeded_count=sum(item.status != "failed" for item in items),
-            created_count=sum(item.status == "created" for item in items),
-            existing_count=sum(item.status == "existing" for item in items),
-            failed_count=sum(item.status == "failed" for item in items),
+        return replace(
+            identified,
             providers=selected_providers,
-            items=tuple(items),
             update_summary=followup.update_summary,
             hierarchy_matches=followup.hierarchy_matches,
         )

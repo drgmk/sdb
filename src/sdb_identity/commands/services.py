@@ -8,7 +8,7 @@ def build_update_service(
     reference_database,
     *,
     workers=4,
-    bulk_chunk_size=500,
+    bulk_chunk_size=50,
     offline=False,
     reporter=None,
 ):

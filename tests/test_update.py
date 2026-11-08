@@ -108,6 +108,65 @@ def test_update_all_uses_bulk_capable_catalog_adapter(session_factory, tmp_path)
     assert adapter.contexts == []
 
 
+def test_update_targets_checkpoints_bulk_catalog_chunks(session_factory, tmp_path):
+    targets = [
+        IdentityService(session_factory).add(
+            AddRequest(ra_deg=10 + offset, dec_deg=-20)
+        )
+        for offset in range(5)
+    ]
+    adapter = FakeBulkCatalog([])
+    updater = UpdateService(
+        session_factory,
+        ReferenceStore(tmp_path / "reference.sqlite"),
+        metadata_factory=lambda: MetadataService(
+            session_factory, FakeMetadataProvider(MetadataQueryResult("no_match"))
+        ),
+        catalog_factory=lambda: CatalogAcquisitionService(
+            session_factory, {"2mass": adapter}
+        ),
+        bulk_chunk_size=2,
+    )
+
+    result = updater.update_targets(
+        [target.sdbid for target in targets], providers=("2mass",),
+    )
+
+    assert (result.refreshed, result.failed) == (5, 0)
+    assert [len(batch) for batch in adapter.batches] == [2, 2, 1]
+
+
+def test_update_targets_applies_snapshot_once_for_pending_database_targets(
+    session_factory, tmp_path, monkeypatch,
+):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10, dec_deg=-20)
+    )
+    updater = service(session_factory, tmp_path)
+    monkeypatch.setattr(
+        updater.reference_store, "current_snapshot", lambda _provider: object()
+    )
+    applications = []
+
+    def apply(_service, provider, *, force=False):
+        applications.append((provider, force))
+        return SimpleNamespace(
+            unchanged=False, targets=1, refreshed=1,
+        )
+
+    monkeypatch.setattr(
+        "sdb_identity.update.ReferenceApplicationService.apply", apply,
+    )
+
+    result = updater.update_targets(
+        [target.sdbid], providers=("hip2",),
+    )
+
+    assert applications == [("hip2", False)]
+    assert (result.refreshed, result.failed) == (1, 0)
+    assert result.items[0].target_id is None
+
+
 def test_update_all_uses_bulk_capable_simbad_metadata(session_factory, tmp_path):
     IdentityService(session_factory).add(AddRequest(ra_deg=10, dec_deg=-20))
     IdentityService(session_factory).add(AddRequest(ra_deg=20, dec_deg=-20))

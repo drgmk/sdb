@@ -57,7 +57,7 @@ class UpdateService:
         metadata_factory: Callable[[], MetadataService],
         catalog_factory: Callable[[], CatalogAcquisitionService],
         workers: int = 4,
-        bulk_chunk_size: int = 500,
+        bulk_chunk_size: int = 50,
         reporter: ProgressReporter | None = None,
     ):
         self.sessions = session_factory
@@ -198,7 +198,7 @@ class UpdateService:
         force: bool = False,
         providers: Iterable[str] | None = None,
     ) -> UpdateSummary:
-        """Update an explicit target subset without widening snapshot work."""
+        """Update a target subset, applying local snapshots in one bulk pass."""
         selected = self._providers(providers)
         targets = []
         with self.sessions() as session:
@@ -226,9 +226,33 @@ class UpdateService:
         snapshot_providers = [
             provider for provider in selected if provider in SNAPSHOT_CATALOGS
         ]
-        items.extend(self._run_ordinary_updates(
-            targets, snapshot_providers, force=force, current=current,
-        ))
+        for provider in self.reporter.iter(
+            snapshot_providers,
+            desc="Applying reference snapshots",
+            total=len(snapshot_providers),
+            unit="provider",
+        ):
+            snapshot = self.reference_store.current_snapshot(provider)
+            if snapshot is None:
+                items.append(UpdateItem(
+                    None, None, provider, "missing", "missing",
+                    f"run 'sdb reference fetch {provider}'",
+                ))
+                continue
+            try:
+                result = ReferenceApplicationService(
+                    self.sessions, self.reference_store
+                ).apply(provider, force=force)
+                items.append(UpdateItem(
+                    None, None, provider,
+                    "skipped" if result.unchanged else "refreshed",
+                    "unchanged" if result.unchanged else "completed",
+                    f"targets={result.targets}; refreshed={result.refreshed}",
+                ))
+            except Exception as error:
+                items.append(UpdateItem(
+                    None, None, provider, "failed", "failed", str(error)
+                ))
 
         bulk_providers = []
         ordinary_providers = []
@@ -270,33 +294,43 @@ class UpdateService:
                 pending.append((target_id, sdbid))
         if not pending:
             return items
-        self.reporter.step(f"{provider}: bulk refresh for {len(pending)} targets")
+        chunks = [
+            pending[offset:offset + self.bulk_chunk_size]
+            for offset in range(0, len(pending), self.bulk_chunk_size)
+        ]
         service = self.catalog_factory()
-        try:
-            refreshed = service.refresh_many(
-                [target_id for target_id, _sdbid in pending],
-                provider,
-                chunk_size=self.bulk_chunk_size,
-            )
-        except Exception as error:
-            items.extend(UpdateItem(
-                target_id, sdbid, provider, "failed", "failed", str(error)
-            ) for target_id, sdbid in pending)
-            return items
-        for result in refreshed:
-            action = (
-                "failed"
-                if result.status in PROVIDER_FAILURE_STATUSES
-                else "refreshed"
-            )
-            items.append(UpdateItem(
-                result.target_id,
-                next(sdbid for target_id, sdbid in pending if target_id == result.target_id),
-                provider,
-                action,
-                result.status,
-                result.error,
-            ))
+        sdbid_by_target = dict(pending)
+        for chunk in self.reporter.iter(
+            chunks,
+            desc=f"Refreshing {provider} chunks",
+            total=len(chunks),
+            unit="chunk",
+        ):
+            try:
+                refreshed = service.refresh_many(
+                    [target_id for target_id, _sdbid in chunk],
+                    provider,
+                    chunk_size=self.bulk_chunk_size,
+                )
+            except Exception as error:
+                items.extend(UpdateItem(
+                    target_id, sdbid, provider, "failed", "failed", str(error)
+                ) for target_id, sdbid in chunk)
+                continue
+            for result in refreshed:
+                action = (
+                    "failed"
+                    if result.status in PROVIDER_FAILURE_STATUSES
+                    else "refreshed"
+                )
+                items.append(UpdateItem(
+                    result.target_id,
+                    sdbid_by_target.get(result.target_id),
+                    provider,
+                    action,
+                    result.status,
+                    result.error,
+                ))
         return items
 
     def _update_metadata_many(
