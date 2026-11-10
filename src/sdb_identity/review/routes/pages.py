@@ -17,16 +17,26 @@ from ..pages import (
     render_queue_page,
     render_target_page,
 )
-from ..sky_render import render_review_sky_html
 from ..context import ReviewWebContext
-from ..sky_view import build_review_sky_view
 from ...spectra import SpectralService
 from ..workspace import build_target_workspace, queue_filters
 
 
 def register_page_routes(app: object, context: ReviewWebContext) -> None:
     from fastapi import HTTPException
-    from fastapi.responses import HTMLResponse, RedirectResponse
+    from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+    @app.get("/assets/plotly.min.js")
+    def plotly_javascript():
+        from plotly.offline import get_plotlyjs
+
+        return Response(
+            content=get_plotlyjs(),
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+            },
+        )
 
     @app.get("/external/simbad/id")
     def external_simbad_identifier(name: str):
@@ -149,24 +159,13 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
     @app.get("/target/{sdbid}/sky", response_class=HTMLResponse)
     def target_sky(sdbid: str, radius: float | None = None):
         try:
-            view = build_review_sky_view(
-                context.session_factory,
+            return context.sky_cache.render(
                 sdbid,
                 radius_arcsec=radius,
+                base_path=context.base_path,
             )
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        spectral_preview = (
-            {"traces": [], "errors": []}
-            if context.asset_root is None
-            else SpectralService(
-                context.session_factory, context.asset_root,
-            ).preview_traces(sdbid)
-        )
-        return render_review_sky_html(
-            view, embedded=True, spectral_preview=spectral_preview,
-            base_path=context.base_path,
-        )
 
     @app.get("/api/readiness")
     def readiness_api():

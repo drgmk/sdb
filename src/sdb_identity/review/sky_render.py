@@ -71,6 +71,7 @@ def render_review_sky_html(
     view: ReviewSkyView, *, embedded: bool = False,
     spectral_preview: dict[str, object] | None = None,
     base_path: str = "",
+    shared_plotly: bool = False,
 ) -> str:
     import plotly.graph_objects as go
     import plotly.io as pio
@@ -492,7 +493,7 @@ def render_review_sky_html(
 
     plot_html = pio.to_html(
         figure,
-        include_plotlyjs=True,
+        include_plotlyjs=not shared_plotly,
         full_html=False,
         div_id="sky",
         config={"responsive": False, "scrollZoom": True, "displaylogo": False},
@@ -521,12 +522,22 @@ def render_review_sky_html(
     )
     body_class = "embedded" if embedded else "standalone"
     external_routes_json = json.dumps(embedded)
+    plotly_script = (
+        ""
+        if not shared_plotly else
+        '<script src="{}"></script>'.format(html.escape(
+            (str(base_path).rstrip("/") if base_path else "")
+            + "/assets/plotly.min.js",
+            quote=True,
+        ))
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>{escaped_title}</title>
   <base href="{base_href}">
+  {plotly_script}
   <style>
     :root {{
       color-scheme: light dark;

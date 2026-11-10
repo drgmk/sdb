@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..service import IdentityService
 from .auth import ReviewAuthorizer
 from .dashboard_cache import ReviewDashboardCache
+from .sky_cache import ReviewSkyCache
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class ReviewWebContext:
     reference_store: object | None = None
     asset_root: Path | None = None
     dashboard_cache: ReviewDashboardCache | None = None
+    sky_cache: ReviewSkyCache | None = None
     base_path: str = ""
     sdf_base_url: str | None = None
     authorizer: ReviewAuthorizer | None = None

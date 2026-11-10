@@ -339,6 +339,8 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
 
     sky = client.get(f"/target/{system.sdbid}/sky?radius=42")
     assert sky.status_code == 200
+    assert 'src="/assets/plotly.min.js"' in sky.text
+    assert "plotly.js v" not in sky.text
     assert sky.text.count('class="external-resource"') == 7
     assert 'aria-label="External target resources"' in sky.text
     assert "/external/simbad/id?name=HD+TEST+AB" in sky.text
@@ -361,6 +363,11 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
     assert "sdb-review-drawer-ready" in sky.text
     assert "sdb-review-drawer-toggle" in sky.text
     assert "sdb-review-drawer-state" in sky.text
+
+    plotly = client.get("/assets/plotly.min.js")
+    assert plotly.status_code == 200
+    assert "max-age=31536000" in plotly.headers["cache-control"]
+    assert "plotly.js v" in plotly.text
 
     payload = {
         "detection_id": measurements[0].detection_id,

@@ -27,12 +27,17 @@ def register_decision_routes(app: object, context: ReviewWebContext) -> None:
         detections=(),
         measurements=(),
     ) -> None:
+        targets = tuple(targets)
+        detections = tuple(detections)
+        measurements = tuple(measurements)
         if context.dashboard_cache is not None:
             context.dashboard_cache.refresh_related(
                 target_references=targets,
                 detection_ids=detections,
                 measurement_ids=measurements,
             )
+        if context.sky_cache is not None:
+            context.sky_cache.invalidate_related(targets)
 
     @app.post("/api/decision/preview")
     async def decision_preview(request: Request, payload: dict[str, object]):

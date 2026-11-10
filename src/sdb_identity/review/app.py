@@ -46,6 +46,7 @@ def create_review_app(
     from .routes.pages import register_page_routes
     from .context import ReviewWebContext
     from .dashboard_cache import ReviewDashboardCache
+    from .sky_cache import ReviewSkyCache
     from .export_jobs import ReviewExportQueue
 
     if bool(auth_user_header) != bool(auth_session_secret):
@@ -93,6 +94,13 @@ def create_review_app(
             all_targets=all_targets,
             catalog_providers=catalog_coverage_providers,
         ) if sample is not None or all_targets else None,
+        sky_cache=ReviewSkyCache(
+            session_factory,
+            asset_root=(
+                None if asset_root is None
+                else Path(asset_root).expanduser().resolve()
+            ),
+        ),
         base_path=normalize_base_path(base_path),
         sdf_base_url=(
             str(sdf_base_url).rstrip("/") if sdf_base_url is not None else None

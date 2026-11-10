@@ -901,7 +901,7 @@ def test_review_sky_view_marks_catalog_review_neighbour_as_muted_context(session
     assert not any("(prox)" in value for value in point.attributes)
     assert "review_neighbour" in html
     assert "#94a3b8" in html
-    assert "circle-open" in html
+    assert "diamond-open" in html
 
 
 def test_allwise_apparent_motion_is_not_used_as_proper_motion(session_factory):
@@ -991,7 +991,7 @@ def test_review_sky_view_includes_hierarchy_candidates_and_geometry(session_fact
         "https://vizier.cds.unistra.fr/viz-bin/VizieR-5?"
         "-out.add=.&-source=B%2Fwds%2Fwds&WDS===00057%2B4549"
     ) in html
-    assert "Hierarchy" in html
+    assert "Catalog hierarchy" in html
     assert "System context" in html
     assert '"hierarchy_tree"' in html
     assert '"system_context"' in html

@@ -90,6 +90,8 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             )
             if context.dashboard_cache is not None:
                 context.dashboard_cache.invalidate()
+            if context.sky_cache is not None:
+                context.sky_cache.invalidate()
             return value
         except (KeyError, ValueError, RuntimeError) as error:
             raise command_error(error) from error
@@ -129,6 +131,10 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
                 context.dashboard_cache.refresh_related(
                     target_references=(str(payload["target"]),),
                 )
+            if context.sky_cache is not None:
+                context.sky_cache.invalidate_related(
+                    (str(payload["target"]),),
+                )
             return value
         except (KeyError, ValueError, RuntimeError) as error:
             raise command_error(error) from error
@@ -162,6 +168,8 @@ def register_import_routes(app: object, context: ReviewWebContext) -> None:
             )
             if context.dashboard_cache is not None:
                 context.dashboard_cache.invalidate()
+            if context.sky_cache is not None:
+                context.sky_cache.invalidate()
             return value
         except (KeyError, ValueError, RuntimeError) as error:
             raise command_error(error) from error
