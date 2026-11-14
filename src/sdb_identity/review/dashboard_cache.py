@@ -1,24 +1,37 @@
-"""Process-local queue index for a long-running review server."""
+"""Process-local compact queue index for a long-running review server."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from threading import RLock
 from typing import Iterable
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..models.exports import ExportDirtyTarget
+from ..models.identity import Target
+from ..models.samples import SampleMembershipAction
+from ..selection import TargetSelection, resolve_target_selection
 from ..vocabulary import INACTIVE_TARGET_STATES, review_priority_rank
-from .dashboard import review_dashboard_report, review_dashboard_summary
+from .dashboard import (
+    compact_review_dashboard_row,
+    review_dashboard_report,
+    review_dashboard_summary,
+)
+
+
+_BUILD_CHUNK_SIZE = 500
+_INCREMENTAL_REFRESH_LIMIT = 100
 
 
 class ReviewDashboardCache:
-    """Cache the expensive all-target queue while target workspaces stay live.
+    """Cache compact queue rows and refresh targets named by dirty events.
 
-    Operator writes refresh only affected target rows.  Changes made by another
-    process are detected when the queue page is requested and cause one full
-    rebuild, so leaving the server running does not silently freeze its view of
-    the database.
+    Detailed fitting and photometry state is constructed in bounded chunks and
+    discarded immediately. Operator writes refresh affected rows directly;
+    writes from another process are discovered through the authoritative
+    target dirty-event sequence instead of treating every WAL change (including
+    export acknowledgements) as a reason to rebuild the entire catalogue.
     """
 
     def __init__(
@@ -34,27 +47,22 @@ class ReviewDashboardCache:
         self.all_targets = all_targets
         self.catalog_providers = catalog_providers
         self._report: dict[str, object] | None = None
-        self._fingerprint: tuple[tuple[int, int] | None, ...] | None = None
+        self._change_state: tuple[int, int, int] | None = None
         self._lock = RLock()
 
     def get(self, *, detect_external_changes: bool = False) -> dict[str, object]:
         with self._lock:
-            fingerprint = self._database_fingerprint()
-            if (
-                self._report is None
-                or (
-                    detect_external_changes
-                    and fingerprint != self._fingerprint
-                )
-            ):
+            if self._report is None:
                 self._report = self._build()
-                self._fingerprint = self._database_fingerprint()
+                self._change_state = self._database_change_state()
+            elif detect_external_changes:
+                self._refresh_external_changes()
             return self._report
 
     def invalidate(self) -> None:
         with self._lock:
             self._report = None
-            self._fingerprint = None
+            self._change_state = None
 
     def refresh_related(
         self,
@@ -63,7 +71,7 @@ class ReviewDashboardCache:
         detection_ids: Iterable[int] = (),
         measurement_ids: Iterable[int] = (),
     ) -> None:
-        """Refresh cached rows touched by a successful operator write."""
+        """Refresh compact rows touched by a successful operator write."""
 
         with self._lock:
             if self._report is None:
@@ -83,7 +91,7 @@ class ReviewDashboardCache:
                     references.add(str(row["sdbid"]))
             for reference in sorted(references):
                 self._refresh_target(reference)
-            self._fingerprint = self._database_fingerprint()
+            self._change_state = self._database_change_state()
 
     def _refresh_target(self, reference: str) -> None:
         if self._report is None:
@@ -93,7 +101,10 @@ class ReviewDashboardCache:
             target_reference=reference,
             catalog_providers=self.catalog_providers,
         )
-        new_row = refreshed["rows"][0] if refreshed["rows"] else None
+        new_row = (
+            compact_review_dashboard_row(refreshed["rows"][0])
+            if refreshed["rows"] else None
+        )
         refreshed_sdbid = (
             reference if new_row is None else str(new_row["sdbid"])
         )
@@ -128,29 +139,81 @@ class ReviewDashboardCache:
         }
 
     def _build(self) -> dict[str, object]:
-        return review_dashboard_report(
+        selection = resolve_target_selection(
             self.session_factory,
             sample=self.sample,
             all_targets=self.all_targets,
-            catalog_providers=self.catalog_providers,
         )
-
-    def _database_fingerprint(self) -> tuple[tuple[int, int] | None, ...] | None:
-        bind = self.session_factory.kw.get("bind")
-        database = None if bind is None else bind.url.database
-        if not database or database == ":memory:":
-            return None
-        path = Path(database)
-        return tuple(self._file_state(value) for value in (
-            path,
-            Path(f"{path}-wal"),
-            Path(f"{path}-shm"),
+        rows = []
+        notes = None
+        for start in range(0, len(selection.target_ids), _BUILD_CHUNK_SIZE):
+            chunk = TargetSelection(
+                kind=selection.kind,
+                value=selection.value,
+                target_ids=selection.target_ids[
+                    start:start + _BUILD_CHUNK_SIZE
+                ],
+                sdbids=selection.sdbids[start:start + _BUILD_CHUNK_SIZE],
+            )
+            report = review_dashboard_report(
+                self.session_factory,
+                catalog_providers=self.catalog_providers,
+                selection=chunk,
+            )
+            rows.extend(
+                compact_review_dashboard_row(row) for row in report["rows"]
+            )
+            notes = report["notes"]
+        rows.sort(key=lambda row: (
+            -review_priority_rank(str(row["priority"])), str(row["sdbid"]),
         ))
+        return {
+            "selection": selection.as_dict(),
+            "summary": review_dashboard_summary(rows),
+            "rows": rows,
+            "notes": notes or [],
+        }
 
-    @staticmethod
-    def _file_state(path: Path) -> tuple[int, int] | None:
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            return None
-        return stat.st_mtime_ns, stat.st_size
+    def _refresh_external_changes(self) -> None:
+        current = self._database_change_state()
+        previous = self._change_state
+        if current == previous:
+            return
+        if previous is None:
+            self._report = self._build()
+            self._change_state = current
+            return
+        previous_dirty, previous_membership, previous_target = previous
+        _current_dirty, current_membership, current_target = current
+        if self.sample is not None and current_membership != previous_membership:
+            self._report = self._build()
+            self._change_state = current
+            return
+        with self.session_factory() as session:
+            changed_ids = set(session.scalars(
+                select(ExportDirtyTarget.target_id)
+                .where(ExportDirtyTarget.id > previous_dirty)
+                .distinct()
+            ))
+            references = list(session.scalars(
+                select(Target.sdbid).where(Target.id.in_(changed_ids))
+            )) if changed_ids else []
+        if (
+            (current_target != previous_target and not references)
+            or len(references) > _INCREMENTAL_REFRESH_LIMIT
+        ):
+            self._report = self._build()
+        else:
+            for reference in sorted(references):
+                self._refresh_target(reference)
+        self._change_state = self._database_change_state()
+
+    def _database_change_state(self) -> tuple[int, int, int]:
+        with self.session_factory() as session:
+            return (
+                int(session.scalar(select(func.max(ExportDirtyTarget.id))) or 0),
+                int(session.scalar(
+                    select(func.max(SampleMembershipAction.id))
+                ) or 0),
+                int(session.scalar(select(func.max(Target.id))) or 0),
+            )

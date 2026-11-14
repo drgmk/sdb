@@ -183,6 +183,26 @@ def test_dashboard_cache_refreshes_one_changed_target(session_factory):
     assert after["selection"]["selected_sdbids"] == [target.sdbid]
 
 
+def test_dashboard_cache_detects_external_target_dirty_event(session_factory):
+    target = IdentityService(session_factory).add(
+        AddRequest(ra_deg=10.0, dec_deg=-20.0)
+    )
+    cache = ReviewDashboardCache(
+        session_factory,
+        sample=None,
+        all_targets=True,
+        catalog_providers=None,
+    )
+    assert cache.get()["rows"][0]["classification"] == "no_current_photometry"
+
+    _wise_measurements(
+        session_factory, target, source_id="external-cache-wise", ra=10.0,
+    )
+    refreshed = cache.get(detect_external_changes=True)
+
+    assert refreshed["rows"][0]["classification"] == "assigned_clean"
+
+
 def test_dashboard_prioritizes_possible_duplicate_target(session_factory):
     identity = IdentityService(session_factory)
     existing = identity.add(AddRequest(ra_deg=10.0, dec_deg=20.0))

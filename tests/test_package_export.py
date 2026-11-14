@@ -70,9 +70,20 @@ def test_package_export_writes_manifest_and_sdf_readable_file(
     ) == (1, 1, 1, 1, 0)
     assert (tmp_path / ".sdb-export.lock").is_file()
     manifest = json.loads((tmp_path / f"export-{result.run_id}-manifest.json").read_text())
+    generation = json.loads(
+        (tmp_path / ".sdb-export-generation.json").read_text()
+    )
+    assert generation == {
+        "schema": "sdb-export-generation",
+        "schema_version": 1,
+        "generation": result.run_id,
+        "manifest": f"export-{result.run_id}-manifest.json",
+        "status": "completed",
+        "completed_at": manifest["completed_at"],
+    }
     assert manifest["schema"] == "sdb-fit-package-export"
     assert manifest["selection"]["sample"] == "science"
-    assert manifest["database_revision"] == "0009_sample_deletions"
+    assert manifest["database_revision"] == "0010_target_spatial_index"
     assert manifest["items"][0]["sdbid"] == target.sdbid
     assert manifest["items"][0]["output"] == (
         f"{target.sdbid}/{target.sdbid}-rawphot.txt"

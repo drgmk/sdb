@@ -13,6 +13,9 @@ from .base import AuditedActionMixin, Base, utcnow
 
 class Target(Base):
     __tablename__ = "targets"
+    __table_args__ = (
+        Index("ix_targets_dec_ra", "dec2000_deg", "ra2000_deg"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     sdbid: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     ra2000_deg: Mapped[float] = mapped_column(Float, nullable=False)

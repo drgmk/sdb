@@ -471,15 +471,14 @@ def _nearby_target_points(
     center: tuple[float, float],
     radius_arcsec: float,
 ) -> tuple[list[SkyPoint], list[SkyArrow]]:
-    radius_deg = radius_arcsec / 3600.0
-    dec0 = center[1]
-    cos_dec = max(0.01, abs(math.cos(math.radians(dec0))))
-    rows = session.scalars(
-        select(Target)
-        .where(Target.id != target.id)
-        .where(Target.dec2000_deg.between(dec0 - radius_deg, dec0 + radius_deg))
-        .where(Target.ra2000_deg.between(center[0] - radius_deg / cos_dec, center[0] + radius_deg / cos_dec))
-        .order_by(Target.id)
+    from ..spatial import target_position_candidates
+
+    rows = target_position_candidates(
+        session,
+        ra_deg=center[0],
+        dec_deg=center[1],
+        radius_arcsec=radius_arcsec,
+        exclude_target_id=target.id,
     )
     points = []
     arrows = []

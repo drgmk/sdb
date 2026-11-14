@@ -35,6 +35,7 @@ from ..models.hierarchy import (
 )
 from ..models.metadata import MetadataRun, SimbadMetadata
 from ..providers import Astrometry
+from ..spatial import target_position_candidates
 from ..photometry.state import SystemPhotometryState, load_system_photometry_state
 from ..targets import resolve_target
 from ..vocabulary import ProviderRunStatus
@@ -264,7 +265,12 @@ def _nearby_sdb_targets(
 ) -> list[dict[str, object]]:
     origin = Astrometry(target.ra2000_deg, target.dec2000_deg)
     rows = []
-    for other in session.scalars(select(Target).order_by(Target.sdbid)):
+    for other in target_position_candidates(
+        session,
+        ra_deg=target.ra2000_deg,
+        dec_deg=target.dec2000_deg,
+        radius_arcsec=radius_arcsec,
+    ):
         separation = angular_separation_arcsec(
             origin,
             Astrometry(other.ra2000_deg, other.dec2000_deg),

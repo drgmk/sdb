@@ -443,6 +443,13 @@ class PackageExportService:
                 selection.value if selection.kind == "sample" else None
             ),
         )
+        _write_export_generation(
+            output_dir,
+            run_id=run_id,
+            manifest_path=manifest_path,
+            status=str(manifest["status"]),
+            completed_at=completed_at,
+        )
 
         successful_package_ids = {
             row["package_id"] for row in package_rows
@@ -681,6 +688,34 @@ def _write_sample_catalog(
         "sample_count": len(samples),
         "generated_at": payload["generated_at"],
     }
+
+
+def _write_export_generation(
+    output_dir: Path,
+    *,
+    run_id: int,
+    manifest_path: Path,
+    status: str,
+    completed_at: datetime,
+) -> Path:
+    """Publish the one-file handoff watched by a running SDF catalogue."""
+
+    path = output_dir / ".sdb-export-generation.json"
+    payload = {
+        "schema": "sdb-export-generation",
+        "schema_version": 1,
+        "generation": int(run_id),
+        "manifest": manifest_path.name,
+        "status": status,
+        "completed_at": completed_at.isoformat(),
+    }
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+    return path
 
 
 def _package_observations(

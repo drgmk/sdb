@@ -24,6 +24,7 @@ from .models.identity import (
 from .models.metadata import MetadataRun, SimbadMetadata
 from .decisions import DecisionContext
 from .dirty import mark_export_dirty
+from .spatial import target_position_candidates
 from .identifiers import normalize_identifier
 from .identity_results import effective_identity_candidate_ids
 from .providers import Astrometry, Candidate, GaiaProvider, NullGaia, NullSimbad, ProviderError, SimbadProvider
@@ -526,13 +527,12 @@ class TargetRegistrar:
                 component_qualifier,
             ):
                 return candidate
-        radius_deg = self.duplicate_radius_arcsec / 3600.0
-        nearby = session.scalars(select(Target).where(
-            Target.dec2000_deg.between(
-                derived.dec_deg - radius_deg,
-                derived.dec_deg + radius_deg,
-            )
-        ))
+        nearby = target_position_candidates(
+            session,
+            ra_deg=derived.ra_deg,
+            dec_deg=derived.dec_deg,
+            radius_arcsec=self.duplicate_radius_arcsec,
+        )
         for candidate in nearby:
             position = Astrometry(
                 candidate.ra2000_deg, candidate.dec2000_deg,
@@ -559,15 +559,14 @@ class TargetRegistrar:
         derived: Astrometry,
     ) -> tuple[Target, ...]:
         """Flag, rather than merge, less-certain neighbours of a coordinate import."""
-        radius_deg = self.duplicate_review_radius_arcsec / 3600.0
         matches = []
-        nearby = session.scalars(select(Target).where(
-            Target.id != target.id,
-            Target.dec2000_deg.between(
-                derived.dec_deg - radius_deg,
-                derived.dec_deg + radius_deg,
-            ),
-        ))
+        nearby = target_position_candidates(
+            session,
+            ra_deg=derived.ra_deg,
+            dec_deg=derived.dec_deg,
+            radius_arcsec=self.duplicate_review_radius_arcsec,
+            exclude_target_id=target.id,
+        )
         for candidate in nearby:
             separation = angular_separation_arcsec(
                 Astrometry(candidate.ra2000_deg, candidate.dec2000_deg),

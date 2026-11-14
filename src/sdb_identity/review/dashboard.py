@@ -13,6 +13,7 @@ from ..fitting_groups import fitting_group_report
 from ..identity_duplicates import target_duplicate_reviews
 from ..spectra.readiness import spectral_readiness_by_target
 from ..models.identity import ExternalIdentifier
+from ..selection import TargetSelection
 from ..vocabulary import (
     INACTIVE_TARGET_STATES,
     PROVIDER_FAILURE_STATUSES,
@@ -28,6 +29,7 @@ def review_dashboard_report(
     sample: str | None = None,
     all_targets: bool = False,
     catalog_providers: Iterable[str] | None = None,
+    selection: TargetSelection | None = None,
 ) -> dict[str, object]:
     """Summarize selected targets from current stored review state.
 
@@ -40,6 +42,7 @@ def review_dashboard_report(
         target_reference=target_reference,
         sample=sample,
         all_targets=all_targets,
+        selection=selection,
     )
     scope_report = assignment_readiness_report(
         session_factory, sample=sample, graph=graph,
@@ -125,8 +128,11 @@ def review_dashboard_report(
             "systems": target["systems"],
             "detections": detections,
             "catalog_review": catalog_review,
+            "catalog_review_count": len(catalog_review),
             "possible_duplicates": duplicate_review,
+            "possible_duplicate_count": len(duplicate_review),
             "spectral_review": spectral_review,
+            "spectral_review_count": len(spectral_review),
             "importable_relative_count": (
                 0 if scope is None else scope["importable_relative_count"]
             ),
@@ -178,16 +184,22 @@ def review_dashboard_summary(
             row["detection_count"] == 0 for row in values
         ),
         "catalog_review_target_count": sum(
-            bool(row["catalog_review"]) for row in values
+            _row_count(row, "catalog_review", "catalog_review_count") > 0
+            for row in values
         ),
         "catalog_review_result_count": sum(
-            len(row["catalog_review"]) for row in values
+            _row_count(row, "catalog_review", "catalog_review_count")
+            for row in values
         ),
         "possible_duplicate_target_count": sum(
-            bool(row["possible_duplicates"]) for row in values
+            _row_count(
+                row, "possible_duplicates", "possible_duplicate_count",
+            ) > 0
+            for row in values
         ),
         "spectral_review_target_count": sum(
-            bool(row["spectral_review"]) for row in values
+            _row_count(row, "spectral_review", "spectral_review_count") > 0
+            for row in values
         ),
         "detection_count": sum(row["detection_count"] for row in values),
         "unassigned_detection_count": sum(
@@ -197,6 +209,38 @@ def review_dashboard_summary(
             row["mixed_detection_count"] for row in values
         ),
     }
+
+
+def compact_review_dashboard_row(
+    row: dict[str, object],
+) -> dict[str, object]:
+    """Retain only queue fields and small decision-to-target references."""
+
+    compact = {
+        key: value for key, value in row.items()
+        if key not in {
+            "systems", "detections", "catalog_review",
+            "possible_duplicates", "spectral_review",
+        }
+    }
+    compact["detections"] = [
+        {
+            "detection_id": int(detection["detection_id"]),
+            "measurement_ids": tuple(
+                int(value) for value in detection["measurement_ids"]
+            ),
+        }
+        for detection in row.get("detections", [])
+    ]
+    return compact
+
+
+def _row_count(
+    row: dict[str, object], detail_key: str, count_key: str,
+) -> int:
+    if count_key in row:
+        return int(row[count_key])
+    return len(row.get(detail_key) or [])
 
 
 def _catalog_review_by_target(

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..astrometry import angular_separation_arcsec
 from ..decisions import DecisionContext
 from ..dirty import mark_export_dirty
+from ..spatial import target_position_candidates
 from .structure import HierarchyStructureService
 from .target_context import HierarchyTargetContextService
 from .semantics import (
@@ -574,13 +575,12 @@ def _find_related_target(
         return None
     related_component = component_label_from_identifier(relationship.related_main_id)
     position = Astrometry(relationship.related_ra_deg, relationship.related_dec_deg)
-    radius_deg = 1.0 / 3600.0
-    candidates = session.scalars(select(Target).where(
-        Target.dec2000_deg.between(
-            relationship.related_dec_deg - radius_deg,
-            relationship.related_dec_deg + radius_deg,
-        )
-    ))
+    candidates = target_position_candidates(
+        session,
+        ra_deg=relationship.related_ra_deg,
+        dec_deg=relationship.related_dec_deg,
+        radius_arcsec=1.0,
+    )
     for target in candidates:
         primary = TargetRegistrar.target_primary_identity(session, target)
         primary_component = component_label_from_identifier(primary or "")
