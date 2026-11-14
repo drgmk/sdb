@@ -326,7 +326,17 @@ async function request(url,payload){
   const headers={'content-type':'application/json'};
   if(window.SDB_CSRF_TOKEN)headers['X-SDB-Token']=window.SDB_CSRF_TOKEN;
   const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(payload)});
-  const value=await response.json();
+  const body=await response.text();
+  let value;
+  try{
+    value=JSON.parse(body);
+  }catch(error){
+    const status=`${response.status} ${response.statusText}`.trim();
+    throw new Error(
+      `The server returned ${status} instead of a result. `+
+      'The request may have timed out; reload and check the current state before retrying.'
+    );
+  }
   if(!response.ok) throw new Error(value.detail||response.statusText);
   return value;
 }

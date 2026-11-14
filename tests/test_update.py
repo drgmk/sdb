@@ -136,35 +136,57 @@ def test_update_targets_checkpoints_bulk_catalog_chunks(session_factory, tmp_pat
     assert [len(batch) for batch in adapter.batches] == [2, 2, 1]
 
 
-def test_update_targets_applies_snapshot_once_for_pending_database_targets(
+def test_update_targets_refreshes_snapshot_only_for_requested_targets(
     session_factory, tmp_path, monkeypatch,
 ):
-    target = IdentityService(session_factory).add(
+    requested = IdentityService(session_factory).add(
         AddRequest(ra_deg=10, dec_deg=-20)
     )
+    IdentityService(session_factory).add(AddRequest(ra_deg=20, dec_deg=-20))
     updater = service(session_factory, tmp_path)
     monkeypatch.setattr(
         updater.reference_store, "current_snapshot", lambda _provider: object()
     )
-    applications = []
+    adapter = SimpleNamespace(name="hip2", release="hip2@test")
+    monkeypatch.setattr(
+        "sdb_identity.catalogs.adapters.reference.snapshot_adapter",
+        lambda provider, store: adapter,
+    )
+    refreshes = []
 
-    def apply(_service, provider, *, force=False):
-        applications.append((provider, force))
-        return SimpleNamespace(
-            unchanged=False, targets=1, refreshed=1,
-        )
+    class FakeAcquisitionService:
+        def __init__(self, sessions, adapters):
+            assert sessions is session_factory
+            assert adapters == {"hip2": adapter}
+
+        def refresh_many(self, target_ids, provider, *, chunk_size):
+            refreshes.append((tuple(target_ids), provider, chunk_size))
+            return (SimpleNamespace(
+                target_id=requested.target_id,
+                status="no_match",
+                error=None,
+            ),)
 
     monkeypatch.setattr(
-        "sdb_identity.update.ReferenceApplicationService.apply", apply,
+        "sdb_identity.update.CatalogAcquisitionService",
+        FakeAcquisitionService,
+    )
+
+    def fail_global_apply(*_args, **_kwargs):
+        raise AssertionError("subset update used whole-database application")
+
+    monkeypatch.setattr(
+        "sdb_identity.update.ReferenceApplicationService.apply",
+        fail_global_apply,
     )
 
     result = updater.update_targets(
-        [target.sdbid], providers=("hip2",),
+        [requested.sdbid], providers=("hip2",),
     )
 
-    assert applications == [("hip2", False)]
+    assert refreshes == [((requested.target_id,), "hip2", 50)]
     assert (result.refreshed, result.failed) == (1, 0)
-    assert result.items[0].target_id is None
+    assert result.items[0].target_id == requested.target_id
 
 
 def test_update_all_uses_bulk_capable_simbad_metadata(session_factory, tmp_path):

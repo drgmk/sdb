@@ -232,27 +232,9 @@ class UpdateService:
             total=len(snapshot_providers),
             unit="provider",
         ):
-            snapshot = self.reference_store.current_snapshot(provider)
-            if snapshot is None:
-                items.append(UpdateItem(
-                    None, None, provider, "missing", "missing",
-                    f"run 'sdb reference fetch {provider}'",
-                ))
-                continue
-            try:
-                result = ReferenceApplicationService(
-                    self.sessions, self.reference_store
-                ).apply(provider, force=force)
-                items.append(UpdateItem(
-                    None, None, provider,
-                    "skipped" if result.unchanged else "refreshed",
-                    "unchanged" if result.unchanged else "completed",
-                    f"targets={result.targets}; refreshed={result.refreshed}",
-                ))
-            except Exception as error:
-                items.append(UpdateItem(
-                    None, None, provider, "failed", "failed", str(error)
-                ))
+            items.extend(self._update_snapshot_many(
+                targets, provider, force=force,
+            ))
 
         bulk_providers = []
         ordinary_providers = []
@@ -279,6 +261,87 @@ class UpdateService:
             targets, ordinary_providers, force=force, current=current,
         ))
         return self._summary(len(targets), items)
+
+    def _update_snapshot_many(self, targets, provider, *, force):
+        """Apply one local snapshot only to the requested target subset.
+
+        Whole-database reference application is intentionally reserved for
+        :meth:`update_all`.  UI coverage repair and sample-scoped updates must
+        not scan every catalogued target merely to fill gaps for a handful of
+        systems.
+        """
+        snapshot = self.reference_store.current_snapshot(provider)
+        if snapshot is None:
+            return [UpdateItem(
+                target_id, sdbid, provider, "missing", "missing",
+                f"run 'sdb reference fetch {provider}'",
+            ) for target_id, sdbid in targets]
+
+        try:
+            from .catalogs.adapters.reference import snapshot_adapter
+
+            adapter = snapshot_adapter(provider, self.reference_store)
+        except Exception as error:
+            return [UpdateItem(
+                target_id, sdbid, provider, "failed", "failed", str(error),
+            ) for target_id, sdbid in targets]
+
+        target_ids = [target_id for target_id, _sdbid in targets]
+        current_target_ids = set()
+        if not force and target_ids:
+            with self.sessions() as session:
+                current_target_ids.update(session.scalars(
+                    select(CatalogRun.target_id).where(
+                        CatalogRun.target_id.in_(target_ids),
+                        CatalogRun.provider == provider,
+                        CatalogRun.release == adapter.release,
+                        CatalogRun.is_current.is_(True),
+                    )
+                ))
+
+        items = [
+            UpdateItem(target_id, sdbid, provider, "skipped", "current")
+            for target_id, sdbid in targets
+            if target_id in current_target_ids
+        ]
+        pending = [
+            (target_id, sdbid) for target_id, sdbid in targets
+            if target_id not in current_target_ids
+        ]
+        if not pending:
+            return items
+
+        service = CatalogAcquisitionService(
+            self.sessions, {provider: adapter},
+        )
+        sdbid_by_target = dict(pending)
+        try:
+            refreshed = service.refresh_many(
+                [target_id for target_id, _sdbid in pending],
+                provider,
+                chunk_size=self.bulk_chunk_size,
+            )
+        except Exception as error:
+            items.extend(UpdateItem(
+                target_id, sdbid, provider, "failed", "failed", str(error),
+            ) for target_id, sdbid in pending)
+            return items
+
+        for result in refreshed:
+            action = (
+                "failed"
+                if result.status in PROVIDER_FAILURE_STATUSES
+                else "refreshed"
+            )
+            items.append(UpdateItem(
+                result.target_id,
+                sdbid_by_target.get(result.target_id),
+                provider,
+                action,
+                result.status,
+                result.error,
+            ))
+        return items
 
     def _update_catalog_many(
         self, targets, provider, *, force, current_target_ids=frozenset(),
