@@ -30,6 +30,16 @@ def register_backup_parser(commands, add_parser) -> None:
         help="also back up the configured provider cache database",
     )
     backup.add_argument(
+        "--include-database",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help=(
+            "back up an additional live SQLite database with verification; "
+            "may be repeated"
+        ),
+    )
+    backup.add_argument(
         "--include",
         action="append",
         default=[],
@@ -52,6 +62,14 @@ def run_backup_command(context: CliContext) -> int:
     if args.include_cache:
         databases["cache"] = context.cache_database_path
     try:
+        for name, path in (
+            parse_include(value) for value in args.include_database
+        ):
+            if name in databases:
+                raise ValueError(
+                    "duplicate included database name: {}".format(name)
+                )
+            databases[name] = path
         includes = [parse_include(value) for value in args.include]
         result = create_backup(
             output_dir=args.output_dir,

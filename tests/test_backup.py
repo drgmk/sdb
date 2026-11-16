@@ -71,9 +71,11 @@ def test_backup_retention_only_prunes_snapshot_directories(tmp_path):
 def test_backup_cli_can_include_reference_and_extra_state(tmp_path, capsys):
     database = tmp_path / "main.sqlite"
     reference = tmp_path / "reference.sqlite"
+    operator = tmp_path / "sdf-operator.sqlite"
     config = tmp_path / "sdb.toml"
     _database(database, "main")
     _database(reference, "reference")
+    _database(operator, "operator")
     config.write_text("[operator]\nactor = 'test'\n")
 
     assert main([
@@ -81,15 +83,34 @@ def test_backup_cli_can_include_reference_and_extra_state(tmp_path, capsys):
         "--reference-database", str(reference),
         "backup", str(tmp_path / "backups"),
         "--include-reference",
+        "--include-database", f"sdf-operator={operator}",
         "--include", f"config={config}",
         "--keep", "3",
     ]) == 0
     result = json.loads(capsys.readouterr().out)
     snapshot = result["path"]
-    assert result["databases"] == ["main", "reference"]
+    assert result["databases"] == ["main", "reference", "sdf-operator"]
     assert result["includes"] == ["config"]
     assert (tmp_path / "backups").is_dir()
-    assert (tmp_path / "backups" / snapshot.split("/")[-1] / "sdb-reference.sqlite").is_file()
+    snapshot = tmp_path / "backups" / snapshot.split("/")[-1]
+    assert (snapshot / "sdb-reference.sqlite").is_file()
+    with sqlite3.connect(snapshot / "sdf-operator.sqlite") as connection:
+        assert connection.execute("SELECT value FROM example").fetchone() == (
+            "operator",
+        )
+
+
+def test_backup_cli_rejects_duplicate_database_names(tmp_path, capsys):
+    database = tmp_path / "main.sqlite"
+    _database(database, "main")
+
+    assert main([
+        "--database", str(database),
+        "backup", str(tmp_path / "backups"),
+        "--include-database", f"main={database}",
+    ]) == 2
+
+    assert "duplicate included database name: main" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ["path", "bad/name=/tmp/x", "=path"])
