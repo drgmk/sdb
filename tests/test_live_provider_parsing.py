@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
+from sdb_identity.astroquery_config import SIMBAD_SERVER_ENV
+from sdb_identity.config import load_config
 from sdb_identity.live_providers import AstroqueryGaia, AstroquerySimbad
 from sdb_identity.providers import Astrometry
 
@@ -52,6 +56,23 @@ class FakeSimbadTapClient:
                 {"oidref": 102, "id": "HD 2"},
             ]
         raise AssertionError(query)
+
+
+@pytest.fixture
+def live_simbad_provider(monkeypatch):
+    """Use an explicit environment mirror, then normal SDB configuration."""
+
+    if not os.environ.get(SIMBAD_SERVER_ENV):
+        configured = load_config().section("mirrors").get("simbad")
+        if configured is not None:
+            if not isinstance(configured, str) or not configured.strip():
+                raise ValueError(
+                    "mirrors.simbad must be a non-empty hostname or URL"
+                )
+            monkeypatch.setenv(SIMBAD_SERVER_ENV, configured.strip())
+    provider = AstroquerySimbad(timeout_seconds=30)
+    print("live SIMBAD server: {}".format(provider.client.server))
+    return provider
 
 
 def test_parse_simbad_row():
@@ -140,8 +161,9 @@ def test_simbad_search_region_parses_and_sorts_rows():
 
 
 @pytest.mark.live
-def test_live_simbad_resolve_many_matches_single_resolution():
-    provider = AstroquerySimbad(timeout_seconds=30)
+def test_live_simbad_resolve_many_matches_single_resolution(
+        live_simbad_provider):
+    provider = live_simbad_provider
     single = provider.resolve_name("HD 661")
     bulk = provider.resolve_many(("HD 661", "HD 3405", "Definitely Missing SDB Test Source"))
     assert bulk["HD 661"] is not None
@@ -154,8 +176,9 @@ def test_live_simbad_resolve_many_matches_single_resolution():
 
 
 @pytest.mark.live
-def test_live_simbad_resolve_many_accepts_simbad_return_spacing():
-    provider = AstroquerySimbad(timeout_seconds=30)
+def test_live_simbad_resolve_many_accepts_simbad_return_spacing(
+        live_simbad_provider):
+    provider = live_simbad_provider
     compact = provider.resolve_many(("HD 661",))
     padded = provider.resolve_many(("HD    661",))
     assert compact["HD 661"].main_id == padded["HD    661"].main_id
