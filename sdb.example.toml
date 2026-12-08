@@ -26,9 +26,19 @@ providers = ["all"]
 # root = "/srv/sdb/assets"
 
 [operator]
-# actor = "your name"
+# Personal default for audited CLI changes. Use an enabled username from
+# `sdb user list`, not a display name or OS login. SDB_ACTOR overrides it.
+# actor = "you@example.com"
 
 [mirrors]
 # simbad = "simbad.harvard.edu"
 # Ordered failover list; browser links use the first entry.
 # vizier = ["vizier.idia.ac.za", "vizier.cds.unistra.fr"]
+
+# Optional mirrors to probe with `sdb services check`, without enabling them
+# for imports. Accepts hostnames using the normal service paths.
+[mirrors.check]
+# simbad = ["simbad.cds.unistra.fr", "simbad.idia.ac.za"]
+# vizier = ["vizier.cfa.harvard.edu"]
+# irsa = []
+# cds = []

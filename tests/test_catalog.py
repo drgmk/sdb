@@ -33,7 +33,7 @@ from sdb_identity.models.exports import ExportDirtyTarget
 from sdb_identity.models.identity import AstrometricSolution, ExternalIdentifier
 from sdb_identity.metadata import MetadataQueryResult, MetadataService
 from sdb_identity.catalogs.adapters.allwise import AllWiseAdapter
-from sdb_identity.providers import Astrometry, ProviderError
+from sdb_identity.providers import Astrometry, ProviderBatchSizeError, ProviderError
 from sdb_identity.service import AddRequest, IdentityService
 from tests.test_metadata import FakeMetadataProvider, snapshot
 
@@ -485,13 +485,13 @@ def test_bulk_refresh_chunks_queries_and_reuses_normal_scoring(session_factory):
     assert all(run.batch_request_id is not None for run in runs)
 
 
-def test_failed_bulk_chunk_falls_back_to_individual_queries(session_factory):
+def test_oversized_bulk_chunk_falls_back_to_individual_queries(session_factory):
     targets = [
         add_target(session_factory, ra_deg=10 + index, dec_deg=-20)
         for index in range(2)
     ]
     adapter = FakeBulkCatalog([])
-    adapter.bulk_error = ProviderError("bulk timeout", transient=True)
+    adapter.bulk_error = ProviderBatchSizeError("bulk request too large")
     results = CatalogAcquisitionService(session_factory, {"2mass": adapter}).refresh_many(
         [target.target_id for target in targets], "2mass",
     )
@@ -505,11 +505,33 @@ def test_failed_bulk_chunk_falls_back_to_individual_queries(session_factory):
         )))
         runs = list(session.scalars(select(CatalogRun)))
     assert [request.status for request in requests] == ["fallback"] * 3
-    assert {request.error for request in requests} == {"bulk timeout"}
+    assert {request.error for request in requests} == {"bulk request too large"}
     assert {run.batch_request_id for run in runs} == {
         requests[1].id,
         requests[2].id,
     }
+
+
+def test_provider_outage_does_not_retry_individual_targets(session_factory):
+    targets = [
+        add_target(session_factory, ra_deg=10 + index, dec_deg=-20)
+        for index in range(3)
+    ]
+    adapter = FakeBulkCatalog([])
+    adapter.bulk_error = ProviderError("all endpoints failed", transient=True)
+    results = CatalogAcquisitionService(session_factory, {"2mass": adapter}).refresh_many(
+        [target.target_id for target in targets], "2mass",
+    )
+
+    assert [len(batch) for batch in adapter.batches] == [3]
+    assert adapter.contexts == []
+    assert [result.status for result in results] == ["transient_failure"] * 3
+    with session_factory() as session:
+        request = session.scalars(select(CatalogBatchRequest)).one()
+        assert request.status == "failed"
+        for run in session.scalars(select(CatalogRun)):
+            assert not run.is_current
+            assert run.batch_request_id == request.id
 
 
 def test_allwise_review_only_source_can_match_nearby_target_independently(session_factory):

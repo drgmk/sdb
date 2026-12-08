@@ -16,7 +16,7 @@ from ..provenance import (
     with_payload_provenance,
 )
 from ..types import CatalogQueryContext
-from ...providers import Astrometry, ProviderError
+from ...providers import Astrometry, ProviderBatchSizeError, ProviderError
 from .vizier import VizierConeAdapter, row_float, row_payload, row_text, row_value
 from .review_metadata import add_review_metadata, PositionUncertainty, ReviewField
 
@@ -237,6 +237,8 @@ class Tycho2Adapter(VizierConeAdapter):
                                 detection_key=candidate.detection_key,
                                 provenance=candidate.provenance,
                             ))
+        except ProviderBatchSizeError:
+            raise
         except Exception as error:
             raise ProviderError(
                 f"{self.display_name} VizieR multi-cone query failed: {error}",

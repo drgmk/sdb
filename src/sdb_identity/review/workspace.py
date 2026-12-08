@@ -16,7 +16,19 @@ from ..targets import resolve_target
 from ..spectra import SpectralService, spitzer_discovery_status
 from ..spectra.readiness import spectral_readiness_by_target
 from ..models.catalogs import IrasSourceFamily, RawCatalogRow
-from .dashboard import review_dashboard_report
+from ..vocabulary import review_priority_rank
+from .dashboard import target_display_names
+
+
+DEFAULT_QUEUE_VIEW = "decisions"
+QUEUE_VIEWS = {
+    "decisions": "Needs a decision",
+    "ambiguities": "Other catalog ambiguities",
+    "coverage": "Coverage gaps",
+    "actionable": "All flagged",
+    "all": "All targets",
+    "clean": "Clean",
+}
 
 
 @dataclass(frozen=True)
@@ -28,6 +40,7 @@ class TargetWorkspace:
     system_context: dict[str, object]
     raw_row_detections: dict[int, int]
     navigation: dict[str, object] | None
+    queue_back_url: str
     simbad_main_ids: dict[str, str]
     catalog_coverage: tuple[dict[str, object], ...]
     target_position: dict[str, object]
@@ -65,8 +78,6 @@ def build_target_workspace(
     session_factory: sessionmaker[Session],
     sdbid: str,
     *,
-    sample: str | None = None,
-    all_targets: bool = False,
     filters: dict[str, str] | None = None,
     position: int | None = None,
     catalog_coverage_providers: tuple[str, ...] | None = None,
@@ -75,14 +86,11 @@ def build_target_workspace(
     queue_report: dict[str, object] | None = None,
 ) -> TargetWorkspace:
     filters = filters or {}
-    readiness = assignment_readiness_report(
-        session_factory,
-        target_reference=sdbid,
-    )
     graph = fitting_group_report(
         session_factory,
         target_reference=sdbid,
     )
+    readiness = assignment_readiness_report(session_factory, graph=graph)
     system_context = HierarchySystemContextService(
         session_factory,
     ).system_context(
@@ -102,29 +110,13 @@ def build_target_workspace(
             )
 
     navigation = None
-    display_name = None
-    if sample is not None or all_targets:
-        queue_report = queue_report or review_dashboard_report(
-            session_factory,
-            sample=sample,
-            all_targets=all_targets,
-            catalog_providers=catalog_coverage_providers,
-        )
-        display_name = next(
-            (
-                str(row["display_name"])
-                for row in queue_report["rows"]
-                if row["sdbid"] == sdbid and row.get("display_name")
-            ),
-            None,
-        )
+    if queue_report is not None:
         navigation = queue_navigation(
             queue_report,
             sdbid,
             filters,
             position,
         )
-    display_name = display_name or simbad_main_ids.get(sdbid)
     with session_factory() as session:
         requested = resolve_target(session, sdbid)
         if requested is None:
@@ -135,6 +127,9 @@ def build_target_workspace(
             )
         )
         requested_target_id = requested.id
+    display_name = target_display_names(
+        session_factory, {requested_target_id},
+    ).get(requested_target_id) or simbad_main_ids.get(sdbid)
     spectral_review = tuple(
         spectral_readiness_by_target(
             session_factory, {requested_target_id},
@@ -149,6 +144,7 @@ def build_target_workspace(
         system_context=system_context,
         raw_row_detections=raw_row_detection_map(session_factory, graph),
         navigation=navigation,
+        queue_back_url=f"/{queue_query(filters)}",
         simbad_main_ids=simbad_main_ids,
         catalog_coverage=tuple(
             system_context.get("catalog_coverage_by_target", [])
@@ -180,14 +176,7 @@ def filtered_queue_rows(
     report: dict[str, object],
     filters: dict[str, str],
 ) -> list[dict[str, object]]:
-    rows = list(report["rows"])
-    view = filters.get("view", "actionable")
-    if view == "actionable":
-        rows = [row for row in rows if row["priority"] != "none"]
-    elif view == "clean":
-        rows = [row for row in rows if row["priority"] == "none"]
-    elif view != "all":
-        rows = []
+    rows = queue_view_rows(report, filters.get("view", DEFAULT_QUEUE_VIEW))
     for key in ("priority", "role", "classification"):
         if key in filters:
             rows = [row for row in rows if str(row[key]) == filters[key]]
@@ -222,6 +211,30 @@ def filtered_queue_rows(
             ).casefold()
         ]
     return rows
+
+
+def queue_view_rows(
+    report: dict[str, object], view: str,
+) -> list[dict[str, object]]:
+    rows = report["rows"]
+    if view == "actionable":
+        return [row for row in rows if row["priority"] != "none"]
+    if view == "clean":
+        return [row for row in rows if row["priority"] == "none"]
+    if view == "all":
+        return list(rows)
+    visible = []
+    for row in rows:
+        action = row["review_actions"].get(view)
+        if action is not None:
+            classification, priority, recommended_action = action
+            visible.append({
+                **row, "classification": classification, "priority": priority,
+                "recommended_action": recommended_action,
+            })
+    return sorted(visible, key=lambda row: (
+        -review_priority_rank(str(row["priority"])), str(row["sdbid"]),
+    ))
 
 
 def queue_query(filters: dict[str, str], position: int | None = None) -> str:

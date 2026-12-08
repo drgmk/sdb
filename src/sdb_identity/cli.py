@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 
+from .access import UserService
 from .commands.alma import register_alma_parser, run_alma_command
 from .commands.batch import BATCH_COMMANDS, register_batch_parsers, run_batch_command
 from .commands.backup import register_backup_parser, run_backup_command
@@ -22,12 +23,12 @@ from .commands.photometry import register_photometry_parser, run_photometry_comm
 from .commands.reference import register_reference_parser, run_reference_command
 from .commands.review import REVIEW_COMMANDS, register_review_parsers, run_review_command
 from .commands.samples import register_sample_parser, run_sample_command
+from .commands.services_check import register_services_parser, run_services_command
 from .commands.spectra import register_spectra_parser, run_spectra_command
 from .commands.targets import TARGET_COMMANDS, register_target_parsers, run_target_command
 from .commands.update import register_update_parser, run_update_command
 from .commands.users import register_user_parser, run_user_command
 from .database import init_database, make_session_factory
-from .decisions import configured_actor
 
 
 def _add_parser(subparsers, name: str, summary: str, detail: str, **kwargs):
@@ -40,13 +41,18 @@ def _add_parser(subparsers, name: str, summary: str, detail: str, **kwargs):
     )
 
 
-def _add_actor_argument(command: argparse.ArgumentParser) -> None:
+def _add_actor_argument(
+    command: argparse.ArgumentParser, *, when: str | None = None,
+) -> None:
+    label = "enabled username in this database"
+    if when is not None:
+        label += f" for --{when.replace('_', '-')}"
     command.add_argument(
         "--actor",
-        default=os.environ.get("SDB_ACTOR"),
-        help="audit actor; defaults to SDB_ACTOR",
+        metavar="USERNAME",
+        help=f"{label}; defaults to SDB_ACTOR, then operator.actor in config",
     )
-    command.set_defaults(_operator_audit=True)
+    command.set_defaults(_operator_audit=True, _operator_audit_when=when)
 
 
 def _add_reason_argument(command: argparse.ArgumentParser) -> None:
@@ -56,10 +62,20 @@ def _add_reason_argument(command: argparse.ArgumentParser) -> None:
     )
 
 
-def _prepare_operator_audit(args: argparse.Namespace) -> None:
+def _prepare_operator_audit(context: CliContext) -> None:
+    args = context.args
     if not getattr(args, "_operator_audit", False):
         return
-    args.actor = configured_actor(getattr(args, "actor", None))
+    when = args._operator_audit_when
+    if when is not None and not getattr(args, when):
+        return
+    actor = context.config.operator_actor(args.actor)
+    if actor is None:
+        raise ValueError(
+            "actor is required; pass --actor USERNAME, set SDB_ACTOR, "
+            "or configure operator.actor"
+        )
+    args.actor = UserService(context.require_sessions()).require_active(actor).username
 
 
 def parser() -> argparse.ArgumentParser:
@@ -141,6 +157,7 @@ def parser() -> argparse.ArgumentParser:
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
     )
     register_reference_parser(commands, _add_parser)
+    register_services_parser(commands, _add_parser)
     register_spectra_parser(
         commands, _add_parser, _add_actor_argument, _add_reason_argument,
     )
@@ -154,7 +171,6 @@ def main(argv: list[str] | None = None) -> int:
 
         args.sdb_config = load_config(args.config)
         args.sdb_config.apply_environment_defaults()
-        _prepare_operator_audit(args)
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
@@ -168,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_maintenance_command(context)
     if args.command == "cache":
         return run_cache_command(context)
+    if args.command == "services":
+        return run_services_command(context)
     path = context.database_path
     if args.command == "init":
         init_database(path)
@@ -180,6 +198,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     sessions = make_session_factory(path)
     context = context.with_sessions(sessions)
+    try:
+        _prepare_operator_audit(context)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     if args.command in TARGET_COMMANDS:
         return run_target_command(context)
     if args.command in CATALOG_COMMANDS:

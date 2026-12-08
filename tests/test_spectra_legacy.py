@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import numpy as np
 from astropy.io import fits
 from sqlalchemy import func, select
 
+from sdb_identity.cli import main
 from sdb_identity.models.spectra import SpectralProduct
 from sdb_identity.service import AddRequest, IdentityService
 from sdb_identity.spectra import SpectralService
@@ -178,3 +181,22 @@ def test_legacy_migration_reports_missing_assets_without_writing(
     assert result["imported_count"] == 0
     with session_factory() as session:
         assert session.scalar(select(func.count(SpectralProduct.id))) == 0
+
+
+def test_legacy_spectra_cli_checks_actor_only_with_apply(
+    db_path, session_factory, tmp_path, monkeypatch, capsys,
+):
+    _current_targets(session_factory)
+    monkeypatch.delenv("SDB_ACTOR", raising=False)
+    config = tmp_path / "empty.toml"
+    config.write_text("")
+    command = [
+        "--database", str(db_path), "--config", str(config),
+        "spectra", "import-legacy", str(_legacy_dump(tmp_path)),
+        str(tmp_path / "empty-legacy-assets"),
+    ]
+    assert main(command) == 0
+    assert json.loads(capsys.readouterr().out)["status_counts"] == {"asset_missing": 1}
+
+    assert main(command + ["--apply", "--actor", "not-registered"]) == 2
+    assert "is not registered in this database" in capsys.readouterr().err

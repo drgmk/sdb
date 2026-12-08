@@ -10,21 +10,23 @@ from ...external_services import (
     vizier_catalog_url,
     vizier_row_url,
 )
-from ..dashboard import review_dashboard_report
+from ...samples.service import SampleService
+from ..dashboard import review_dashboard_summary
 from ..pages import (
     render_catalogs_page,
     render_page,
+    render_queue_loading_page,
     render_queue_page,
     render_target_page,
 )
 from ..context import ReviewWebContext
 from ...spectra import SpectralService
-from ..workspace import build_target_workspace, queue_filters
+from ..workspace import DEFAULT_QUEUE_VIEW, build_target_workspace, queue_filters
 
 
 def register_page_routes(app: object, context: ReviewWebContext) -> None:
     from fastapi import HTTPException
-    from fastapi.responses import HTMLResponse, RedirectResponse, Response
+    from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
     @app.get("/assets/plotly.min.js")
     def plotly_javascript():
@@ -70,16 +72,17 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
 
     @app.get("/", response_class=HTMLResponse)
     def index(
-        view: str = "actionable",
+        view: str = DEFAULT_QUEUE_VIEW,
         priority: str = "",
         role: str = "",
         classification: str = "",
         provider: str = "",
         search: str = "",
+        sample: str = "",
         page: int = 1,
         page_size: int = 100,
     ):
-        if context.sample is None and not context.all_targets:
+        if context.dashboard_cache is None:
             return render_page(
                 "sdb review",
                 "<main><h1><code>sdb</code> review</h1><p>Start the server with "
@@ -88,43 +91,47 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 "</p></main>",
                 base_path=context.base_path,
             )
-        report = (
-            context.dashboard_cache.get(detect_external_changes=True)
-            if context.dashboard_cache is not None
-            else review_dashboard_report(
-                context.session_factory,
-                sample=context.sample,
-                all_targets=context.all_targets,
-                catalog_providers=context.catalog_coverage_providers,
-            )
+        snapshot = context.dashboard_cache.request_refresh()
+        filters = queue_filters(
+            view=view, priority=priority, role=role, classification=classification,
+            provider=provider, search=search, sample=sample if context.all_targets else "",
         )
+        samples = SampleService(context.session_factory)
+        sample_names = samples.names() if context.all_targets else None
+        if (
+            sample_names is not None and filters.get("sample")
+            and filters["sample"] not in sample_names
+        ):
+            raise HTTPException(status_code=404, detail="sample not found")
+        label = context.sample or filters.get("sample") or "all targets"
+        page_size = page_size if page_size in {50, 100, 250} else 100
+        if snapshot.report is None:
+            return render_queue_loading_page(
+                label, snapshot, filters, page=page, page_size=page_size,
+                base_path=context.base_path,
+            )
+        try:
+            report = _sample_report(samples, snapshot.report, filters.get("sample"))
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="sample not found") from error
         return render_queue_page(
-            context.sample or "all targets",
-            report,
-            queue_filters(
-                view=view,
-                priority=priority,
-                role=role,
-                classification=classification,
-                provider=provider,
-                search=search,
-            ),
-            page=page,
-            page_size=page_size if page_size in {50, 100, 250} else 100,
+            label, report, filters, page=page, page_size=page_size,
             base_path=context.base_path,
             sdf_base_url=context.sdf_base_url,
+            sample_names=sample_names, snapshot=snapshot,
         )
 
     @app.get("/target/{sdbid}", response_class=HTMLResponse)
     def target(
         request: Request,
         sdbid: str,
-        view: str = "actionable",
+        view: str = DEFAULT_QUEUE_VIEW,
         priority: str = "",
         role: str = "",
         classification: str = "",
         provider: str = "",
         search: str = "",
+        sample: str = "",
         position: int | None = None,
     ):
         try:
@@ -137,6 +144,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 classification=classification,
                 provider=provider,
                 search=search,
+                sample=sample,
                 position=position,
             )
             return render_target_page(
@@ -169,20 +177,25 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
 
     @app.get("/api/readiness")
     def readiness_api():
-        if context.sample is None and not context.all_targets:
-            raise HTTPException(
-                status_code=400,
-                detail="server has no target selection",
-            )
-        return (
-            context.dashboard_cache.get(detect_external_changes=True)
-            if context.dashboard_cache is not None
-            else review_dashboard_report(
-                context.session_factory,
-                sample=context.sample,
-                all_targets=context.all_targets,
-                catalog_providers=context.catalog_coverage_providers,
-            )
+        snapshot = queue_snapshot()
+        status_code = (
+            200 if snapshot.report is not None
+            else 503 if snapshot.state == "error" else 202
+        )
+        return JSONResponse(
+            {**(snapshot.report or {}), "queue": snapshot.status()},
+            status_code=status_code, headers={"Cache-Control": "no-store"},
+        )
+
+    def queue_snapshot():
+        if context.dashboard_cache is None:
+            raise HTTPException(status_code=400, detail="server has no target selection")
+        return context.dashboard_cache.request_refresh()
+
+    @app.get("/api/readiness/status")
+    def readiness_status():
+        return JSONResponse(
+            queue_snapshot().status(), headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/catalogs", response_class=HTMLResponse)
@@ -195,6 +208,8 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
             ),
             base_path=context.base_path,
             sdf_base_url=context.sdf_base_url,
+            service_health_available=context.service_health is not None,
+            csrf_token=context.csrf_token,
         )
 
     @app.get("/api/catalogs")
@@ -208,12 +223,13 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
     @app.get("/api/target/{sdbid}")
     def target_api(
         sdbid: str,
-        view: str = "actionable",
+        view: str = DEFAULT_QUEUE_VIEW,
         priority: str = "",
         role: str = "",
         classification: str = "",
         provider: str = "",
         search: str = "",
+        sample: str = "",
         position: int | None = None,
     ):
         try:
@@ -226,6 +242,7 @@ def register_page_routes(app: object, context: ReviewWebContext) -> None:
                 classification=classification,
                 provider=provider,
                 search=search,
+                sample=sample,
                 position=position,
             ).as_dict()
         except (KeyError, ValueError) as error:
@@ -259,21 +276,30 @@ def _workspace(
     classification: str,
     provider: str,
     search: str,
+    sample: str,
     position: int | None,
 ):
+    filters = queue_filters(
+        view=view, priority=priority, role=role, classification=classification,
+        provider=provider, search=search, sample=sample if context.all_targets else "",
+    )
+    report = (
+        None if context.dashboard_cache is None
+        else context.dashboard_cache.snapshot().report
+    )
+    if report is not None and "sample" in filters:
+        try:
+            report = _sample_report(
+                SampleService(context.session_factory), report, filters["sample"],
+            )
+        except KeyError:
+            # A deleted sample is not a reason to block access to the target.
+            filters.pop("sample")
+            report = None
     return build_target_workspace(
         context.session_factory,
         sdbid,
-        sample=context.sample,
-        all_targets=context.all_targets,
-        filters=queue_filters(
-            view=view,
-            priority=priority,
-            role=role,
-            classification=classification,
-            provider=provider,
-            search=search,
-        ),
+        filters=filters,
         position=position,
         catalog_coverage_providers=context.catalog_coverage_providers,
         catalog_update_available=context.catalog_update_factory is not None,
@@ -281,9 +307,15 @@ def _workspace(
             context.identity_service_factory is not None
             and context.catalog_update_factory is not None
         ),
-        queue_report=(
-            None
-            if context.dashboard_cache is None
-            else context.dashboard_cache.get()
-        ),
+        queue_report=report,
     )
+
+
+def _sample_report(
+    samples: SampleService, report: dict[str, object], sample: str | None,
+) -> dict[str, object]:
+    if not sample:
+        return report
+    members = samples.member_ids(sample)
+    rows = [row for row in report["rows"] if row["target_id"] in members]
+    return {**report, "rows": rows, "summary": review_dashboard_summary(rows)}

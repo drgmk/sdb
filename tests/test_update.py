@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
 from sdb_identity.metadata import MetadataQueryResult, MetadataService
 from sdb_identity.models.identity import ExternalIdentifier
+from sdb_identity.providers import ProviderError
 from sdb_identity.reference.store import ReferenceStore
 from sdb_identity.samples.service import SampleService
 from sdb_identity.service import AddRequest, IdentityService
@@ -134,6 +135,49 @@ def test_update_targets_checkpoints_bulk_catalog_chunks(session_factory, tmp_pat
 
     assert (result.refreshed, result.failed) == (5, 0)
     assert [len(batch) for batch in adapter.batches] == [2, 2, 1]
+
+
+def test_update_defers_unavailable_bulk_providers_but_continues_others(
+    session_factory, tmp_path,
+):
+    for offset in range(5):
+        IdentityService(session_factory).add(AddRequest(ra_deg=10 + offset, dec_deg=-20))
+    outage = ProviderError("remote endpoints unavailable", transient=True)
+    adapter = FakeBulkCatalog([])
+    adapter.bulk_error = outage
+    metadata = FakeBulkMetadataProvider(MetadataQueryResult("no_match"))
+    metadata_attempts = []
+    query_many = metadata.query_many
+
+    def unavailable(contexts):
+        metadata_attempts.append(len(contexts))
+        raise outage
+
+    metadata.query_many = unavailable
+    healthy = FakeBulkCatalog([], name="allwise")
+    updater = UpdateService(
+        session_factory, ReferenceStore(tmp_path / "reference.sqlite"),
+        metadata_factory=lambda: MetadataService(session_factory, metadata),
+        catalog_factory=lambda: CatalogAcquisitionService(
+            session_factory, {"2mass": adapter, "allwise": healthy},
+        ),
+        bulk_chunk_size=2,
+    )
+    providers = ("simbad", "2mass", "allwise")
+    summary = updater.update_all(providers=providers)
+    assert summary.failed == 10
+    assert summary.refreshed == 5
+    assert {item.provider for item in summary.items if item.status == "deferred"} == {
+        "simbad", "2mass",
+    }
+    assert metadata_attempts == [2, 2]
+    assert [len(batch) for batch in adapter.batches] == [2, 2]
+    assert not adapter.contexts
+
+    metadata.query_many = query_many
+    adapter.bulk_error = None
+    recovered = updater.update_all(providers=providers)
+    assert (recovered.refreshed, recovered.skipped, recovered.failed) == (10, 5, 0)
 
 
 def test_update_targets_refreshes_snapshot_only_for_requested_targets(

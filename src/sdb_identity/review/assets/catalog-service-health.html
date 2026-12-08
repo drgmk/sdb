@@ -1,0 +1,18 @@
+<section id="service-health" aria-labelledby="service-health-heading"
+    data-url="$health_url" data-token="$csrf_token">
+  <div class="service-health-heading">
+    <h2 id="service-health-heading">Remote services</h2>
+    <button id="service-health-check" type="button" disabled>Check now</button>
+    <span id="service-health-status" role="status" class="muted">Loading last check…</span>
+  </div>
+  <div id="service-health-results" class="service-health-results" hidden>
+    <table aria-label="Remote service check results">
+      <thead><tr>
+        <th scope="col">Service</th><th scope="col">Endpoint</th><th scope="col">Role</th>
+        <th scope="col">Result</th><th scope="col">Time</th>
+      </tr></thead>
+      <tbody id="service-health-rows"></tbody>
+    </table>
+  </div>
+  <script>$script</script>
+</section>

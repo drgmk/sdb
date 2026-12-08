@@ -10,6 +10,7 @@ from astropy.io import fits
 from astropy.table import Table
 from sqlalchemy import select
 
+from sdb_identity.access import UserService
 from sdb_identity.cli import main
 from sdb_identity.models.spectra import (
     SpectralProduct,
@@ -18,6 +19,7 @@ from sdb_identity.models.spectra import (
     SpectralSegment,
 )
 from sdb_identity.package_export import PackageExportService
+from sdb_identity.progress import ProgressReporter
 from sdb_identity.samples.service import SampleService
 from sdb_identity.service import AddRequest, IdentityService
 from sdb_identity.spectra import SpectralService, inspect_spectral_asset
@@ -182,7 +184,7 @@ def test_spectral_preview_returns_compact_browser_trace(
 
 
 def test_spectrum_export_writes_portable_sdf_manifest(
-    session_factory, tmp_path,
+    session_factory, tmp_path, capsys,
 ):
     target = _target(session_factory)
     assets = tmp_path / "assets"
@@ -193,9 +195,10 @@ def test_spectrum_export_writes_portable_sdf_manifest(
         actor="test", instrument="test",
     )
     output = tmp_path / "export"
-    result = PackageExportService(
-        session_factory, asset_root=assets,
-    ).export(output, sample="spectral")
+    service = PackageExportService(
+        session_factory, asset_root=assets, reporter=ProgressReporter(enabled=True),
+    )
+    result = service.export(output, sample="spectral")
 
     package = output / target.sdbid
     payload = yaml.safe_load((package / "spectra.yml").read_text())
@@ -220,6 +223,11 @@ def test_spectrum_export_writes_portable_sdf_manifest(
     spectra = manifest["packages"][0]["spectra"]
     assert spectra["product_count"] == 1
     assert spectra["path"] == f"{target.sdbid}/spectra.yml"
+
+    capsys.readouterr()
+    rerun = service.export(output, sample="spectral")
+    assert (rerun.exported, rerun.skipped, rerun.failed) == (0, 1, 0)
+    assert "0 updated, 1 reused · Packages with spectra: 1" in capsys.readouterr().err
 
 def test_product_and_segment_policy_are_reflected_in_export(
     session_factory, tmp_path,
@@ -278,7 +286,7 @@ def test_product_key_cannot_silently_change_assets(session_factory, tmp_path):
 
 
 def test_spectral_package_without_asset_configuration_fails_cleanly(
-    session_factory, tmp_path,
+    session_factory, tmp_path, capsys,
 ):
     target = _target(session_factory)
     SpectralService(session_factory, tmp_path / "assets").import_file(
@@ -286,20 +294,24 @@ def test_spectral_package_without_asset_configuration_fails_cleanly(
         source_id="one", format="csv", observation_target=target.sdbid,
         contributors=[target.sdbid], actor="test", instrument="test",
     )
-    result = PackageExportService(session_factory).export(
-        tmp_path / "export", sample="spectral",
-    )
+    result = PackageExportService(
+        session_factory, reporter=ProgressReporter(enabled=True),
+    ).export(tmp_path / "export", sample="spectral")
     assert result.failed == 1
     manifest = json.loads(
         (tmp_path / "export" / f"export-{result.run_id}-manifest.json").read_text()
     )
     assert manifest["status"] == "partial"
     assert "no asset root" in manifest["items"][0]["error"]
+    err = capsys.readouterr().err
+    assert "fit packages: 0 ready, 1 failed" in err
+    assert "0 updated, 0 reused · Packages with spectra: 0" in err
 
 
 def test_spectra_cli_import_status_and_exclude(
     session_factory, db_path, tmp_path, capsys,
 ):
+    UserService(session_factory).add("test")
     target = _target(session_factory)
     assets = tmp_path / "assets"
     config = tmp_path / "sdb.toml"

@@ -209,6 +209,8 @@ class BatchService:
                     )
                 )
             )
+            if not jobs:
+                return 0
             item_ids = {job.item_id for job in jobs if job.stage == "identity"}
             for job in jobs:
                 job.status = "pending"
@@ -567,7 +569,7 @@ class BatchService:
                     item.status = "failed"
                 else:
                     item.status = "completed"
-                    item.completed_at = now
+                    item.completed_at = item.completed_at or now
             if all(status in SUCCESS_STATUSES for status in all_statuses):
                 run.status = "completed"
             elif any(status in FAILURE_STATUSES or status == "skipped" for status in all_statuses):

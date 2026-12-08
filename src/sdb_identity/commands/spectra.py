@@ -93,7 +93,7 @@ def register_spectra_parser(
     legacy.add_argument(
         "--limit", type=int, help="process only the first N product groups",
     )
-    add_actor_argument(legacy)
+    add_actor_argument(legacy, when="apply")
     add_reason_argument(legacy)
 
     index_spitzer = subcommands.add_parser(

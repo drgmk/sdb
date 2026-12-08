@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlsplit
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
@@ -11,7 +12,8 @@ import requests
 from ...astrometry import angular_separation_arcsec
 from ..registry import catalog_provider
 from ..types import CatalogCandidate, CatalogQueryContext, MeasurementValue
-from ...providers import ProviderError
+from ...progress import remote_request
+from ...providers import ProviderBatchSizeError, ProviderError
 from .vizier import (
     BandDefinition,
     VizierConeAdapter,
@@ -105,12 +107,14 @@ class TwoMassAdapter(VizierConeAdapter):
     def _query_region(self, coordinate: SkyCoord, radius_arcsec: float):
         client = IrsaClass()
         client._session = self._TimeoutSession(self.timeout_seconds)
-        return client.query_region(
-            coordinate,
-            catalog=self.irsa_catalog,
-            spatial="Cone",
-            radius=radius_arcsec * u.arcsec,
-        )
+        host = urlsplit(getattr(client, "tap_url", "")).hostname
+        with remote_request(f"IRSA TAP {host or ''}".strip()):
+            return client.query_region(
+                coordinate,
+                catalog=self.irsa_catalog,
+                spatial="Cone",
+                radius=radius_arcsec * u.arcsec,
+            )
 
     def selected_backend(self) -> str:
         backend = (self.backend or os.environ.get(TWOMASS_BACKEND_ENV) or "vizier").lower()
@@ -143,6 +147,8 @@ class TwoMassAdapter(VizierConeAdapter):
         if self.selected_backend() == "vizier":
             try:
                 return self.query_many_vizier(contexts)
+            except ProviderBatchSizeError:
+                raise
             except ProviderError as vizier_error:
                 try:
                     return self.query_many_with(contexts, self._query_irsa)

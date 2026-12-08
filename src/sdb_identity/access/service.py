@@ -44,6 +44,18 @@ class UserService:
             value = session.get(User, clean)
             return None if value is None else self._summary(value)
 
+    def require_active(self, username: str) -> UserSummary:
+        """Validate attribution to a registered user; this is not authentication."""
+        user = self.get(username)
+        if user is None:
+            raise ValueError(
+                f"actor {username!r} is not registered in this database; "
+                "use 'sdb user list' to check usernames"
+            )
+        if user.disabled:
+            raise ValueError(f"actor {user.username!r} is disabled in this database")
+        return user
+
     def list(self) -> list[UserSummary]:
         with self.sessions() as session:
             return [

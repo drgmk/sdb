@@ -102,7 +102,7 @@ def _register_target_commands(
     relation.add_argument("--epoch", type=float)
     relation.add_argument("--confidence", default="manual")
     relation.add_argument("--status", default="current")
-    relation.add_argument("--actor")
+    add_actor_argument(relation)
     relation.add_argument("--reason", default="")
     status = add_parser(
         subcommands,

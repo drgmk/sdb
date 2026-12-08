@@ -371,13 +371,38 @@ def test_export_preserves_an_explicitly_selected_empty_sample(
 
 def test_export_sample_selection_cli(session_factory, db_path, tmp_path, capsys):
     _sample_with_photometry(session_factory)
-    assert main([
+    args = [
         "--database", str(db_path), "export", "--sample", "science",
         "--output-dir", str(tmp_path), "--workers", "1",
-    ]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["target_count"] == 1
-    assert result["exported"] == 1
+    ]
+    assert main(["--progress", *args]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {
+        "run_id": 1,
+        "selection_kind": "sample",
+        "selection_value": "science",
+        "selected_target_count": 1,
+        "target_count": 1,
+        "package_count": 1,
+        "exported": 1,
+        "skipped": 0,
+        "failed": 0,
+        "manifest": str(tmp_path / "export-1-manifest.json"),
+    }
+    assert "fit packages: 1 ready, 0 failed" in err
+    assert "Photometry (ready packages): 1 updated, 0 reused" in err
+    assert "Packages with spectra: 0" in err
+
+    assert main(["--progress", *args]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["skipped"] == 1
+    assert "fit packages: 1 ready, 0 failed" in err
+    assert "Photometry (ready packages): 0 updated, 1 reused" in err
+
+    assert main(["--quiet", "--progress", *args]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["skipped"] == 1
+    assert "fit packages:" not in err
 
 
 def test_package_export_keeps_empty_photometry_target_in_manifest(

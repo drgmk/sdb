@@ -24,11 +24,11 @@ from .simbad_transport import (
     adql_literal as _literal,
     float_value as _float,
     identifier_key as _identifier_key,
+    query_simbad_batched,
     row_value as _value,
     set_http_timeout,
     text_value as _text,
 )
-
 
 def _set_http_timeout(client, timeout_seconds: float) -> None:
     """Backward-compatible alias for non-SIMBAD astroquery clients."""
@@ -37,6 +37,7 @@ def _set_http_timeout(client, timeout_seconds: float) -> None:
 
 class AstroquerySimbad:
     name = "simbad"
+    bulk_chunk_size = 200
 
     def __init__(
         self,
@@ -157,57 +158,61 @@ class AstroquerySimbad:
             key=lambda value: (value.separation_arcsec, value.main_id),
         )
 
+    def _query_batched(self, keys, query_for, *, operation):
+        return query_simbad_batched(
+            keys, query_for, lambda query: self._query(query, operation=operation),
+            chunk_size=self.bulk_chunk_size,
+        )
+
     def resolve_many(self, names: tuple[str, ...]) -> dict[str, NameResolution | None]:
         unique_names = tuple(dict.fromkeys(name for name in names if name))
-        if not unique_names:
-            return {}
-        literals = ", ".join(_literal(name) for name in unique_names)
-        query = f"""
-            SELECT i.id AS input_id, b.main_id, b.ra, b.dec, b.pmra, b.pmdec,
-                   b.plx_value, b.rvz_radvel, b.oid,
-                   b.coo_bibcode, b.pm_bibcode, b.plx_bibcode,
-                   b.rvz_bibcode
-            FROM ident AS i
-            JOIN basic AS b ON i.oidref=b.oid
-            WHERE i.id IN ({literals})
-        """
-        table = self._query(query, operation="bulk query")
+
+        def query_for(chunk: tuple[str, ...]) -> str:
+            literals = ", ".join(map(_literal, chunk))
+            return f"""
+                SELECT i.id AS input_id, b.main_id, b.ra, b.dec, b.pmra, b.pmdec,
+                       b.plx_value, b.rvz_radvel, b.oid,
+                       b.coo_bibcode, b.pm_bibcode, b.plx_bibcode,
+                       b.rvz_bibcode
+                FROM ident AS i
+                JOIN basic AS b ON i.oidref=b.oid
+                WHERE i.id IN ({literals})
+            """
+
         names_by_key: dict[str, list[str]] = {}
         for name in unique_names:
             names_by_key.setdefault(_identifier_key(name), []).append(name)
         rows_by_name: dict[str, list[Any]] = {name: [] for name in unique_names}
-        if table is not None:
-            for row in table:
-                input_id = _text(_value(row, "input_id"))
-                if input_id is None:
-                    continue
-                for name in names_by_key.get(_identifier_key(input_id), ()):
-                    rows_by_name[name].append(row)
+        for row in self._query_batched(unique_names, query_for, operation="bulk query"):
+            input_id = _text(_value(row, "input_id"))
+            if input_id is None:
+                continue
+            for name in names_by_key.get(_identifier_key(input_id), ()):
+                rows_by_name[name].append(row)
 
         oid_to_names: dict[int, list[str]] = {}
+        rows_by_oid = {}
         result: dict[str, NameResolution | None] = {}
         for name, rows in rows_by_name.items():
             if not rows:
                 result[name] = None
                 continue
-            oids = {
-                int(value)
-                for value in (_value(row, "oid") for row in rows)
-                if value is not None
+            matched = {
+                int(oid): row
+                for row in rows
+                if (oid := _value(row, "oid")) is not None
             }
-            if len(oids) > 1:
+            if not matched:
+                raise ProviderError("SIMBAD bulk query omitted oid", transient=True)
+            if len(matched) > 1:
                 raise ProviderError(f"SIMBAD identifier is ambiguous: {name}")
-            oid = next(iter(oids))
+            oid, row = next(iter(matched.items()))
+            rows_by_oid.setdefault(oid, row)
             oid_to_names.setdefault(oid, []).append(name)
 
         identifiers_by_oid = self._identifiers_for_oids(tuple(oid_to_names))
         for oid, matched_names in oid_to_names.items():
-            # Any row for this oid has the same object-level astrometry.
-            row = next(
-                row for rows in rows_by_name.values() for row in rows
-                if _value(row, "oid") is not None and int(_value(row, "oid")) == oid
-            )
-            parsed = self.parse_row(row)
+            parsed = self.parse_row(rows_by_oid[oid])
             value = NameResolution(
                 parsed.main_id,
                 parsed.astrometry,
@@ -218,17 +223,12 @@ class AstroquerySimbad:
         return result
 
     def _identifiers_for_oids(self, oids: tuple[int, ...]) -> dict[int, tuple[str, ...]]:
-        if not oids:
-            return {}
-        literals = ", ".join(str(oid) for oid in oids)
-        rows = self._query(
-            f"SELECT oidref, id FROM ident WHERE oidref IN ({literals})",
-            operation="bulk identifier query",
-        )
+        def query_for(chunk: tuple[int, ...]) -> str:
+            literals = ", ".join(map(str, chunk))
+            return f"SELECT oidref, id FROM ident WHERE oidref IN ({literals})"
+
         values: dict[int, list[str]] = {oid: [] for oid in oids}
-        if rows is None:
-            return {oid: () for oid in oids}
-        for row in rows:
+        for row in self._query_batched(oids, query_for, operation="bulk identifier query"):
             oid = _value(row, "oidref")
             identifier = _text(_value(row, "id"))
             if oid is not None and identifier:

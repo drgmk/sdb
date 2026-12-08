@@ -24,3 +24,16 @@ body{font-family:system-ui,-apple-system,sans-serif;color:#172033;margin:0;backg
 .target-actions-menu button{width:100%;text-align:left;white-space:nowrap;padding:7px 9px}
 @media(max-width:1250px){.review-target-summary .muted{display:none}.site-navigation{gap:8px}}
 @media(max-width:1050px){.site-navigation a:nth-child(2),.site-navigation a:nth-child(5){display:none}.queue-navigation>span:nth-child(2){display:none}}
+
+#service-health{margin:14px 0;padding:10px 12px;border:1px solid #dce3ec;border-radius:8px;background:white}
+.service-health-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.service-health-heading h2{margin:0;font-size:17px}
+.service-health-heading span{font-size:14px}
+.service-health-results{margin-top:8px;overflow-x:auto}
+.service-health-results td:nth-child(2){overflow-wrap:anywhere}
+.service-health-results td:last-child{white-space:nowrap}
+.service-health-results small{display:block;margin-top:3px;color:#475569;font-weight:normal;overflow-wrap:anywhere}
+.service-health-endpoint{font-family:ui-monospace,monospace;font-size:13px}
+.queue-filters{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.queue-status{margin:12px 0;padding:9px 12px;border:1px solid #dce3ec;border-radius:6px;background:#eef4fc}
+.queue-status a{margin-left:8px}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from time import sleep
+from threading import Event
+from time import monotonic, sleep
 from urllib.parse import quote
 
 from fastapi.testclient import TestClient
@@ -32,6 +33,7 @@ from sdb_identity.providers import ProviderError, SimbadNeighbour
 from sdb_identity.photometry.assignments import assign_measurement_target
 from sdb_identity.review.app import create_review_app, serve_review_ui
 from sdb_identity.review.dashboard import review_dashboard_report
+from sdb_identity.review.dashboard_cache import ReviewDashboardCache
 from sdb_identity.samples.service import SampleService
 from sdb_identity.identifiers import normalize_identifier
 from sdb_identity.service import AddRequest, IdentityService
@@ -48,6 +50,19 @@ from tests.test_catalog import FakeCatalog, candidate
 from tests.test_system_expansion import _root_with_metadata
 from tests.test_system_photometry_foundation import _configured_system
 from tests.test_spectra_spitzer import HEADER as SPITZER_HEADER, _line as spitzer_line
+
+
+def _wait_for_queue(client, **kwargs):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        response = client.get("/api/readiness/status", **kwargs)
+        assert response.status_code == 200
+        state = response.json()["state"]
+        if state == "ready":
+            return
+        assert state != "error"
+        sleep(0.01)
+    raise AssertionError("queue did not finish")
 
 
 def test_review_ui_lazily_lists_spectral_products(session_factory, tmp_path):
@@ -272,6 +287,7 @@ def test_review_ui_queue_preview_and_apply(session_factory, monkeypatch):
     )
 
     client = TestClient(create_review_app(session_factory, sample="review-ui"))
+    _wait_for_queue(client)
     queue = client.get("/")
     assert queue.status_code == 200
     assert system.sdbid in queue.text
@@ -998,6 +1014,7 @@ def test_review_ui_filters_and_navigates_the_unresolved_queue(session_factory):
 
     ordered = sorted([first.sdbid, second.sdbid])
     client = TestClient(create_review_app(session_factory, sample="navigation"))
+    _wait_for_queue(client)
     queue = client.get("/")
     assert queue.status_code == 200
     assert "Showing <strong>1–2</strong> of 2 matching targets (2 total)" in queue.text
@@ -1232,6 +1249,7 @@ def test_review_proxy_mount_authenticates_admin_and_owns_actor(
     assert client.get("/", headers={"X-SDF-User": "alice"}).status_code == 403
 
     headers = {"X-SDF-User": "grant"}
+    _wait_for_queue(client, headers=headers)
     queue = client.get("/", params={"view": "all"}, headers=headers)
     assert queue.status_code == 200
     assert f"/review/target/{target.sdbid}" in queue.text
@@ -1320,6 +1338,7 @@ def test_review_serve_all_selects_all_targets(
     ])
 
     client = TestClient(create_review_app(session_factory, all_targets=True))
+    _wait_for_queue(client)
     report = client.get("/api/readiness")
     page = client.get("/", params={"view": "all"})
 
@@ -1328,6 +1347,7 @@ def test_review_serve_all_selects_all_targets(
     assert exit_code == 0
     assert served["sample"] is None
     assert served["all_targets"] is True
+    assert served["service_health_config"] is None
     assert report.status_code == 200
     assert report.json()["selection"]["all"] is True
     assert {row["sdbid"] for row in report.json()["rows"]} == {
@@ -1338,3 +1358,60 @@ def test_review_serve_all_selects_all_targets(
     assert "Data review: all targets" in page.text
     assert first.sdbid in page.text
     assert second.sdbid in page.text
+
+
+def test_review_queue_loading_does_not_block_opening_a_target(session_factory, monkeypatch):
+    target = IdentityService(session_factory).add(AddRequest(ra_deg=10, dec_deg=-20))
+    started, release = Event(), Event()
+    project = ReviewDashboardCache._project
+
+    def delayed_project(cache, selection):
+        started.set()
+        assert release.wait(5)
+        return project(cache, selection)
+
+    monkeypatch.setattr(ReviewDashboardCache, "_project", delayed_project)
+    client = TestClient(create_review_app(
+        session_factory, all_targets=True, base_path="/review",
+    ))
+    try:
+        loading = client.get("/", params={"view": "all"})
+        assert loading.status_code == 200
+        assert "Preparing the review queue." in loading.text
+        assert 'data-endpoint="/review/api/readiness/status"' in loading.text
+        assert started.wait(5)
+        assert client.get("/api/readiness").status_code == 202
+        assert client.get(f"/target/{target.sdbid}").status_code == 200
+        workspace = client.get(f"/api/target/{target.sdbid}").json()
+        assert workspace["navigation"] is None
+        assert not release.is_set()
+    finally:
+        release.set()
+    _wait_for_queue(client)
+    assert target.sdbid in client.get("/", params={"view": "all"}).text
+
+
+def test_review_queue_filters_all_targets_by_current_sample_membership(session_factory):
+    identity = IdentityService(session_factory)
+    member = identity.add(AddRequest(ra_deg=10, dec_deg=-20))
+    other = identity.add(AddRequest(ra_deg=20, dec_deg=-20))
+    samples = SampleService(session_factory)
+    samples.create("CDDS_test")
+    samples.add("CDDS_test", member.sdbid, actor="test")
+    samples.add("CDDS_test", other.sdbid, actor="test")
+    client = TestClient(create_review_app(session_factory, all_targets=True))
+    _wait_for_queue(client)
+    params = {"sample": "CDDS_test", "view": "coverage"}
+    initial = client.get("/", params=params)
+    assert initial.status_code == 200
+    assert "<option value='CDDS_test' selected>CDDS_test</option>" in initial.text
+    assert member.sdbid in initial.text and other.sdbid in initial.text
+    assert "2 matching targets (2 total)" in initial.text
+    assert 'href=' in initial.text and "sample=CDDS_test" in initial.text
+    page = client.get(f"/api/target/{member.sdbid}", params=params).json()
+    assert page["navigation"]["count"] == 2
+    assert "sample=CDDS_test" in page["navigation"]["back_url"]
+    samples.remove("CDDS_test", other.sdbid, actor="test")
+    filtered = client.get("/", params=params)
+    assert "1 matching targets (1 total)" in filtered.text
+    assert member.sdbid in filtered.text and other.sdbid not in filtered.text

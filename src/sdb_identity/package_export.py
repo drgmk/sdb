@@ -483,6 +483,17 @@ class PackageExportService:
             stored.status = manifest["status"]
             stored.manifest_path = str(manifest_path)
             stored.completed_at = completed_at
+        ready = len(successful_package_ids)
+        with_spectra = sum(
+            row["status"] == "completed" and row["spectra"] is not None
+            for row in package_rows
+        )
+        self.reporter.terminal_message(
+            f"Export {run_id} — fit packages: {ready:,} ready, "
+            f"{len(packages) - ready:,} failed\n"
+            f"  Photometry (ready packages): {manifest['exported']:,} updated, "
+            f"{manifest['skipped']:,} reused · Packages with spectra: {with_spectra:,}"
+        )
         return PackageExportSummary(
             run_id=run_id,
             selection_kind=selection.kind,

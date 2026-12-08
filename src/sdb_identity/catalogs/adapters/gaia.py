@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 import math
 import os
 import re
+from urllib.parse import urlsplit
 
 from astropy.io.votable import parse_single_table
 from astroquery.vizier import Vizier
@@ -23,8 +23,9 @@ from ..provenance import (
     vizier_readme_url,
     with_payload_provenance,
 )
+from ...progress import remote_request
 from ...providers import ProviderError
-from .vizier import row_float, row_payload, row_text
+from .vizier import query_by_target, row_float, row_payload, row_text
 from .review_metadata import add_review_metadata, PositionUncertainty, ReviewField
 
 
@@ -212,18 +213,19 @@ class GaiaDr3Adapter:
         )
         url = os.environ.get(GAIA_TAP_URL_ENV, DEFAULT_GAIA_TAP_URL)
         try:
-            response = requests.get(
-                url,
-                params={
-                    "REQUEST": "doQuery",
-                    "LANG": "ADQL",
-                    "FORMAT": "votable",
-                    "QUERY": query,
-                },
-                timeout=(self.timeout_seconds, self.timeout_seconds),
-            )
-            response.raise_for_status()
-            table = parse_single_table(BytesIO(response.content)).to_table()
+            with remote_request(f"Gaia Archive TAP {urlsplit(url).hostname or ''}".strip()):
+                response = requests.get(
+                    url,
+                    params={
+                        "REQUEST": "doQuery",
+                        "LANG": "ADQL",
+                        "FORMAT": "votable",
+                        "QUERY": query,
+                    },
+                    timeout=(self.timeout_seconds, self.timeout_seconds),
+                )
+                response.raise_for_status()
+                table = parse_single_table(BytesIO(response.content)).to_table()
         except Exception as error:
             raise ProviderError(
                 f"Gaia DR3 ESA TAP query failed: {error}", transient=True
@@ -302,24 +304,10 @@ class GaiaDr3Adapter:
         # Use the same bounded VizieR source-ID lookup as the single-target path.
         # Astroquery's asynchronous Gaia TAP jobs do not honour the adapter's
         # HTTP timeout while polling and can otherwise strand a whole batch.
-        max_workers = max(1, min(self.query_many_workers, len(selected)))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {
-                executor.submit(self.query, context): context
-                for context in selected
-            }
-            for future in as_completed(futures):
-                context = futures[future]
-                try:
-                    result[context.target_id] = future.result()
-                except ProviderError:
-                    raise
-                except Exception as error:
-                    raise ProviderError(
-                        f"{self.display_name} VizieR query_many failed for "
-                        f"{context.sdbid}: {error}",
-                        transient=True,
-                    ) from error
+        result.update(query_by_target(
+            selected, self.query, workers=self.query_many_workers,
+            label=f"{self.display_name} VizieR",
+        ))
         return result
 
     @classmethod

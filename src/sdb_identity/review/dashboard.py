@@ -55,9 +55,8 @@ def review_dashboard_report(
         for row in graph["targets"]
         if row["selected"]
     }
-    display_names = _target_display_names(
-        session_factory, set(selected_targets),
-    )
+    selected_ids = set(selected_targets)
+    display_names = target_display_names(session_factory, selected_ids)
     catalog_review_by_target = _catalog_review_by_target(
         session_factory,
         set(selected_targets),
@@ -79,7 +78,7 @@ def review_dashboard_report(
         )
         if measurement.get("origin_target_id") is not None:
             relevant_target_ids.add(int(measurement["origin_target_id"]))
-        for target_id in relevant_target_ids & set(selected_targets):
+        for target_id in relevant_target_ids & selected_ids:
             measurements_by_target[target_id][int(measurement["measurement_id"])] = (
                 measurement
             )
@@ -96,6 +95,10 @@ def review_dashboard_report(
             target, detections, scope, catalog_review, duplicate_review,
             spectral_review,
         )
+        review_actions = _triage_actions(
+            target, detections, scope, catalog_review, duplicate_review,
+            spectral_review, measurements,
+        )
         providers = _provider_summary(measurements, catalog_review)
         rows.append({
             "target_id": target_id,
@@ -106,6 +109,7 @@ def review_dashboard_report(
             "classification": classification,
             "priority": priority,
             "recommended_action": action,
+            "review_actions": review_actions,
             "measurement_count": len(measurements),
             "included_measurement_count": sum(
                 not row["fit_excluded"] for row in measurements
@@ -292,7 +296,7 @@ def _catalog_review_by_target(
     return dict(review)
 
 
-def _target_display_names(
+def target_display_names(
     session_factory: sessionmaker[Session], target_ids: set[int],
 ) -> dict[int, str]:
     """Choose a recognizable operator label without changing target identity."""
@@ -414,6 +418,12 @@ def _target_classification(
             "catalog_association_review", "high",
             f"review ambiguous catalog associations: {providers}",
         )
+    return _photometry_classification(target, detections)
+
+
+def _photometry_classification(
+    target: dict[str, object], detections: list[dict[str, object]],
+) -> tuple[str, str, str]:
     if any(row["assignment_state"] == "mixed_band_ownership" for row in detections):
         return (
             "mixed_band_ownership", "highest",
@@ -447,6 +457,63 @@ def _target_classification(
             "no ownership action; exclusions remain visible for optional review",
         )
     return "assigned_clean", "none", "no ownership action required"
+
+
+def _triage_actions(
+    target: dict[str, object],
+    detections: list[dict[str, object]],
+    scope: dict[str, object] | None,
+    catalog_review: list[dict[str, object]],
+    duplicate_review: list[dict[str, object]],
+    spectral_review: list[dict[str, object]],
+    measurements: list[dict[str, object]],
+) -> dict[str, tuple[str, str, str]]:
+    """Expose independent reasons so one coverage gap cannot hide a decision."""
+    if target["state"] in INACTIVE_TARGET_STATES:
+        return {}
+    actions = {}
+    decisions = []
+    active_detections = [
+        row for row in detections if row["included_band_count"]
+    ]
+    ownership = _photometry_classification(target, active_detections)
+    ambiguous = [row for row in catalog_review if row["status"] == "ambiguous"]
+    fit_providers = {
+        row["provider"] for row in measurements
+        if row["fit_enabled"] and any(
+            assignment["target_id"] == target["target_id"]
+            for assignment in row["assignments"]
+        )
+    } if ambiguous else set()
+    fit_ambiguities = [row for row in ambiguous if row["provider"] in fit_providers]
+    other_ambiguities = [row for row in ambiguous if row["provider"] not in fit_providers]
+    if duplicate_review or scope is not None or spectral_review:
+        decisions.append(_target_classification(
+            target, [], scope, [], duplicate_review, spectral_review,
+        ))
+    if ownership[0] in {"mixed_band_ownership", "unassigned_photometry"}:
+        decisions.append(ownership)
+    if fit_ambiguities:
+        decisions.append(_target_classification(
+            target, [], None, fit_ambiguities, [], [],
+        ))
+    if decisions:
+        actions["decisions"] = max(
+            decisions, key=lambda action: review_priority_rank(action[1]),
+        )
+    if other_ambiguities:
+        actions["ambiguities"] = _target_classification(
+            target, [], None, other_ambiguities, [], [],
+        )
+    gaps = [
+        row for row in catalog_review
+        if row["status"] == "missing" or row["status"] in PROVIDER_FAILURE_STATUSES
+    ]
+    if gaps or not detections:
+        actions["coverage"] = _target_classification(
+            target, [], None, gaps, [], [],
+        )
+    return actions
 
 
 def _provider_summary(

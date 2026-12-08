@@ -9,7 +9,8 @@ import pytest
 from astropy.table import Table
 from sqlalchemy import func, inspect, select
 
-from sdb_identity.database import make_engine
+from sdb_identity.access import UserService
+from sdb_identity.database import make_engine, make_session_factory
 from sdb_identity.dirty import pending_export_targets
 from sdb_identity.hierarchy.service import HierarchyService
 from sdb_identity.metadata import MetadataQueryResult, MetadataService, RelationshipValue
@@ -712,6 +713,7 @@ def test_hierarchy_cli_creates_and_reports_system(tmp_path, capsys):
     ]) == 0
     capsys.readouterr()
 
+    UserService(make_session_factory(database)).add("tester")
     assert main([
         "--database", str(database), "hierarchy", "add-relationship",
         "--type", "pair", "--system", "cli binary",
@@ -1693,6 +1695,7 @@ def test_hierarchy_cli_derives_lists_and_overrides_graph(tmp_path, capsys):
     edge = json.loads(capsys.readouterr().out)
     assert edge["reference_label"] == "A"
     assert edge["component_label"] == "B"
+    UserService(make_session_factory(database)).add("tester")
     assert main([
         "--database", str(database), "hierarchy", "graph", "override",
         "wds", "05287-6527", "--from", "A", "--to", "B",
@@ -2455,6 +2458,7 @@ def test_hierarchy_cli_accepts_and_rejects_candidates(tmp_path, capsys):
     assert main(["--database", str(database), "hierarchy", "candidates", "--provider", "wds"]) == 0
     candidate = json.loads(capsys.readouterr().out)
 
+    UserService(make_session_factory(database)).add("tester")
     assert main([
         "--database", str(database), "hierarchy", "accept-candidate",
         str(candidate["candidate_id"]), "--actor", "tester", "--reason", "cli accept",

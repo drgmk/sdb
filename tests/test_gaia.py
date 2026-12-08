@@ -250,6 +250,27 @@ def test_gaia_query_many_uses_bounded_vizier_source_id_lookups():
     )
 
 
+def test_failed_gaia_query_does_not_drain_queued_targets():
+    adapter = GaiaDr3Adapter()
+    calls = []
+
+    def unavailable(context):
+        calls.append(context.target_id)
+        raise ProviderError("both endpoints unavailable", transient=True)
+
+    adapter.query = unavailable
+    contexts = tuple(
+        CatalogQueryContext(
+            index, f"target-{index}", Astrometry(10, -20, 2016),
+            (f"Gaia DR3 {100 + index}",),
+        )
+        for index in range(100)
+    )
+    with pytest.raises(ProviderError, match="both endpoints unavailable"):
+        adapter.query_many(contexts)
+    assert 0 < len(calls) <= adapter.query_many_workers
+
+
 def test_gaia_refresh_reuses_identity_source_and_stores_photometry(session_factory):
     identity_gaia = FakeGaia([
         gaia_candidate(

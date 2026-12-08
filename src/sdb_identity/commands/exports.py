@@ -22,8 +22,9 @@ def register_export_parsers(commands, add_parser) -> None:
         "Each package contains one rawphot file per observation scope and, "
         "when needed, a small joint-fit.yml mapping combined observations to "
         "their physical contributors; "
-        "unchanged verified files are retained. Choose exactly one of TARGET, "
-        "--sample, or --all.",
+        "unchanged verified files are retained. The terminal summary separates "
+        "fit package completion from photometry file reuse and spectral coverage; "
+        "stdout contains JSON. Choose exactly one of TARGET, --sample, or --all.",
     )
     export.add_argument("target", nargs="?")
     export.add_argument("--sample")

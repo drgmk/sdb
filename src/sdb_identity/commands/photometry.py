@@ -40,7 +40,7 @@ def register_photometry_parser(
     _register_assignment_commands(
         subcommands, add_parser, add_actor_argument, add_reason_argument,
     )
-    _register_proposal_commands(subcommands, add_parser)
+    _register_proposal_commands(subcommands, add_parser, add_actor_argument)
     _register_fitting_commands(subcommands, add_parser)
 
 
@@ -175,7 +175,7 @@ def _register_assignment_commands(
     history.add_argument("target")
 
 
-def _register_proposal_commands(subcommands, add_parser) -> None:
+def _register_proposal_commands(subcommands, add_parser, add_actor_argument) -> None:
     proposals = add_parser(
         subcommands,
         "proposals",
@@ -195,7 +195,7 @@ def _register_proposal_commands(subcommands, add_parser) -> None:
         "apply-proposals",
         "Preview or apply conservative high-confidence photometry assignments.",
         "Dry-run is the default and reports what would change for one target system, "
-        "a sample, or all active targets. Use --apply with --actor to persist only "
+        "a sample, or all active targets. Use --apply to persist only "
         "missing high-confidence assignments; existing conflicts and uncertain "
         "proposals remain untouched. Provider-excluded measurements may be assigned, "
         "but retain their exclusion until an audited photometry include override. "
@@ -214,7 +214,7 @@ def _register_proposal_commands(subcommands, add_parser) -> None:
         action="store_true",
         help="persist eligible assignments; without this flag the command is read-only",
     )
-    apply.add_argument("--actor", help="audit actor; required when --apply is used")
+    add_actor_argument(apply, when="apply")
     apply.add_argument(
         "--reason",
         default="accepted high-confidence automatic assignment proposal",

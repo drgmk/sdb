@@ -5,16 +5,20 @@ from __future__ import annotations
 import html
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from importlib.resources import files
 from string import Template
 from urllib.parse import quote
 
 from ..external_services import vizier_catalog_route, vizier_row_route
+from .dashboard_cache import QueueSnapshot
 from .workspace import (
+    DEFAULT_QUEUE_VIEW,
+    QUEUE_VIEWS,
     TargetWorkspace,
     filtered_queue_rows,
     queue_query,
+    queue_view_rows,
 )
 
 
@@ -36,13 +40,14 @@ def _template(name: str, **values: object) -> str:
 
 def _select_options(
     values: list[str], selected: str, *, empty_label: str,
+    humanize: bool = True,
 ) -> str:
     options = [
         f"<option value=''{' selected' if not selected else ''}>{_e(empty_label)}</option>"
     ]
     options.extend(
         f"<option value='{_e(value)}'{' selected' if value == selected else ''}>"
-        f"{_e(value.replace('_', ' '))}</option>"
+        f"{_e(value.replace('_', ' ') if humanize else value)}</option>"
         for value in values
     )
     return "".join(options)
@@ -57,6 +62,8 @@ def render_queue_page(
     page_size: int = 100,
     base_path: str = "",
     sdf_base_url: str | None = None,
+    sample_names: list[str] | None = None,
+    snapshot: QueueSnapshot | None = None,
 ) -> str:
     filtered_rows = filtered_queue_rows(report, filters)
     total_filtered = len(filtered_rows)
@@ -98,34 +105,44 @@ def render_queue_page(
         )
     summary = report["summary"]
     all_rows = list(report["rows"])
-    available_priorities = {str(row["priority"]) for row in all_rows}
+    action_counts = Counter(key for row in all_rows for key in row["review_actions"])
+    view = filters.get("view", DEFAULT_QUEUE_VIEW)
+    view_rows = queue_view_rows(report, view)
+    available_priorities = {str(row["priority"]) for row in view_rows}
     priorities = [
         value for value in ("highest", "high", "medium", "low")
         if value in available_priorities
     ] + sorted(available_priorities - {"highest", "high", "medium", "low"})
-    roles = sorted({str(row["role"]) for row in all_rows})
-    classifications = sorted({str(row["classification"]) for row in all_rows})
+    roles = sorted({str(row["role"]) for row in view_rows})
+    classifications = sorted({str(row["classification"]) for row in view_rows})
     providers = sorted({
-        str(value["provider"]) for row in all_rows for value in row["providers"]
+        str(value["provider"]) for row in view_rows for value in row["providers"]
     })
     body = _template(
         "queue.html",
-        sample=_e(sample),
+        queue_heading=_queue_heading(base_path),
+        sample_label=(
+            f'<p class="muted">Sample: {_e(sample)}</p>'
+            if sample_names is None else ""
+        ),
+        queue_status=_queue_status(snapshot, filters, page, page_size, base_path),
         target_count=summary["target_count"],
-        actionable_target_count=summary["actionable_target_count"],
+        decision_count=action_counts["decisions"],
+        ambiguity_count=action_counts["ambiguities"],
+        coverage_count=action_counts["coverage"],
         clean_target_count=summary["clean_target_count"],
-        scope_blocker_target_count=summary["scope_blocker_target_count"],
-        unassigned_detection_count=summary["unassigned_detection_count"],
-        mixed_detection_count=summary["mixed_detection_count"],
-        possible_duplicate_target_count=summary[
-            "possible_duplicate_target_count"
-        ],
-        view_options=_select_options(
-            ["all", "clean"],
-            ""
-            if filters.get("view", "actionable") == "actionable"
-            else filters.get("view", ""),
-            empty_label="actionable",
+        view_options="".join(
+            f"<option value='{key}'{' selected' if key == view else ''}>{label}</option>"
+            for key, label in QUEUE_VIEWS.items()
+        ),
+        sample_filter=(
+            "" if sample_names is None else
+            '<label>Sample <select name="sample">'
+            + _select_options(
+                sample_names, filters.get("sample", ""),
+                empty_label="all samples", humanize=False,
+            )
+            + "</select></label>"
         ),
         priority_options=_select_options(
             priorities,
@@ -146,7 +163,6 @@ def render_queue_page(
             empty_label="all providers",
         ),
         search=_e(filters.get("search", "")),
-        shown_count=len(visible_rows),
         shown_start=(start + 1 if visible_rows else 0),
         shown_end=start + len(visible_rows),
         filtered_count=total_filtered,
@@ -164,10 +180,60 @@ def render_queue_page(
         rows=(
             "".join(rows)
             or f'<tr><td colspan="{10 if sdf_base_url is not None else 9}" class="muted">'
-            "No sample targets match these filters.</td></tr>"
+            "No targets match these filters.</td></tr>"
         ),
     )
     return render_page(f"Data review: {sample}", body, base_path=base_path)
+
+
+def _queue_heading(base_path: str) -> str:
+    return (
+        '<h1>Data review <a class="section-link" href="/">Home</a> '
+        f'<a class="section-link" href="{_e(base_path)}/catalogs">Catalogs</a> '
+        '<a class="section-link" href="/docs">Docs</a></h1>'
+    )
+
+
+def render_queue_loading_page(
+    sample: str, snapshot: QueueSnapshot, filters: dict[str, str], *,
+    page: int, page_size: int, base_path: str,
+) -> str:
+    body = (
+        f"<main>{_queue_heading(base_path)}"
+        f"{_queue_status(snapshot, filters, page, page_size, base_path)}</main>"
+    )
+    return render_page(f"Data review: {sample}", body, base_path=base_path)
+
+
+def _queue_status(
+    snapshot: QueueSnapshot | None, filters: dict[str, str],
+    page: int, page_size: int, base_path: str,
+) -> str:
+    if snapshot is None or snapshot.state == "ready":
+        return ""
+    cold = snapshot.report is None
+    if snapshot.state == "error":
+        message = "Could not update the review queue."
+    elif cold:
+        message = "Preparing the review queue."
+    else:
+        message = "Updating the review queue."
+    if snapshot.total and snapshot.state != "error":
+        message += f" {snapshot.processed:,} of {snapshot.total:,} targets checked."
+    if not cold:
+        message += " Showing the previous queue."
+    query = queue_query({**filters, "page": str(page), "page_size": str(page_size)})
+    script = (
+        f"<script>{_review_asset('queue.js')}</script>"
+        if snapshot.state != "error" else ""
+    )
+    return (
+        f'<p class="queue-status" id="queue-status" role="status" '
+        f'data-endpoint="{_e(base_path)}/api/readiness/status" '
+        f'data-version="{snapshot.version}" data-cold="{str(cold).lower()}">'
+        f'<span>{_e(message)}</span> <a href="{_e(base_path + "/" + query)}">Reload</a>'
+        f'</p>{script}'
+    )
 
 
 def _queue_pagination(
@@ -202,6 +268,8 @@ def _queue_pagination(
 def render_catalogs_page(
     report: dict[str, object], *, base_path: str = "",
     sdf_base_url: str | None = None,
+    service_health_available: bool = False,
+    csrf_token: str = "",
 ) -> str:
     rows = []
     for provider in report["providers"]:
@@ -287,6 +355,15 @@ def render_catalogs_page(
     body = _template(
         "catalogs.html",
         review_root=_e(base_path),
+        service_health=(
+            _template(
+                "catalog-service-health.html",
+                health_url=_e(f"{base_path}/api/catalogs/service-health"),
+                csrf_token=_e(csrf_token),
+                script=_review_asset("catalog-service-health.js"),
+            )
+            if service_health_available else ""
+        ),
         provider_count=report["provider_count"],
         remote_count=report["remote_count"],
         snapshot_current_count=report["snapshot_current_count"],
@@ -626,7 +703,7 @@ def render_target_page(
             f"Possible duplicate target: compare with {candidates}."
         )
     if navigation is None:
-        back_url = f"{base_path}/"
+        back_url = _review_url(workspace.queue_back_url, base_path)
         navigation_html = ""
     else:
         back_url = _review_url(str(navigation["back_url"]), base_path)

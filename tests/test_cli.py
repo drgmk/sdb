@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from sqlalchemy import select
 
+from sdb_identity.access import UserService
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
 from sdb_identity.catalogs.adapters.allwise import AllWiseAdapter
 from sdb_identity.cli import main
@@ -37,6 +39,61 @@ def test_cli_init_add_and_status(tmp_path, capsys):
     hierarchy = json.loads(capsys.readouterr().out)
     assert hierarchy["target"]["sdbid"] == added["sdbid"]
     assert hierarchy["classification"] == "single_or_no_known_hierarchy"
+
+
+def test_cli_audit_actor_uses_registered_username_in_preference_order(
+    db_path, session_factory, tmp_path, monkeypatch, capsys,
+):
+    users = UserService(session_factory)
+    for username in ("config@example.com", "env@example.com", "cli@example.com"):
+        users.add(username)
+    target = IdentityService(session_factory).add(AddRequest(ra_deg=10, dec_deg=-20))
+    config = tmp_path / "personal.toml"
+    config.write_text('[operator]\nactor = "config@example.com"\n')
+    common = ["--database", str(db_path), "--config", str(config)]
+    note = common + ["note", "add", target.sdbid]
+
+    monkeypatch.delenv("SDB_ACTOR", raising=False)
+    assert main(note + ["From config"]) == 0
+    assert json.loads(capsys.readouterr().out)["actor"] == "config@example.com"
+    assert "SDB_ACTOR" not in os.environ
+
+    monkeypatch.setenv("SDB_ACTOR", "env@example.com")
+    assert main(note + ["From environment"]) == 0
+    assert json.loads(capsys.readouterr().out)["actor"] == "env@example.com"
+
+    assert main(note + ["Explicit", "--actor", " cli@example.com "]) == 0
+    assert json.loads(capsys.readouterr().out)["actor"] == "cli@example.com"
+
+
+def test_cli_audit_rejects_missing_unknown_and_disabled_actors_before_writing(
+    db_path, session_factory, tmp_path, monkeypatch, capsys,
+):
+    users = UserService(session_factory)
+    users.add("active@example.com")
+    users.add("disabled@example.com")
+    users.set_disabled("disabled@example.com", True)
+    target = IdentityService(session_factory).add(AddRequest(ra_deg=10, dec_deg=-20))
+    config = tmp_path / "empty.toml"
+    config.write_text("")
+    common = ["--database", str(db_path), "--config", str(config)]
+    note = common + ["note", "add", target.sdbid, "Not saved"]
+
+    monkeypatch.delenv("SDB_ACTOR", raising=False)
+    assert main(note) == 2
+    assert "actor is required" in capsys.readouterr().err
+
+    monkeypatch.setenv("SDB_ACTOR", "active@example.com")
+    for username, error in (
+        ("unregistered@example.com", "is not registered in this database"),
+        ("disabled@example.com", "is disabled in this database"),
+    ):
+        assert main(note + ["--actor", username]) == 2
+        assert error in capsys.readouterr().err
+
+    monkeypatch.setenv("SDB_ACTOR", "unregistered@example.com")
+    assert main(common + ["note", "list", target.sdbid]) == 0
+    assert not capsys.readouterr().out
 
 
 def test_cli_hierarchy_photometry_review_lists_targets(tmp_path, capsys):
@@ -356,6 +413,7 @@ def test_cli_metadata_status_and_notes(tmp_path, capsys):
     main(["--database", str(database), "init"])
     capsys.readouterr()
     sessions = make_session_factory(database)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     MetadataService(
         sessions,
@@ -449,9 +507,38 @@ def test_cli_offline_update_reports_missing_snapshot(tmp_path, capsys):
     assert result["items"][0]["action"] == "missing"
 
 
+def test_cli_update_reports_config_snapshot_and_summary_on_stderr(tmp_path, capsys):
+    database = tmp_path / "cli.sqlite"
+    reference = tmp_path / "reference.sqlite"
+    config = tmp_path / "sdb.toml"
+    config.write_text('[mirrors]\nsimbad = "unused.example"\n')
+    main(["--database", str(database), "init"])
+    capsys.readouterr()
+    assert main([
+        "--database", str(database), "--offline", "add", "--ra", "10", "--dec", "-20",
+    ]) == 0
+    capsys.readouterr()
+
+    assert main([
+        "--progress", "--config", str(config), "--database", str(database),
+        "--reference-database", str(reference), "--offline", "update",
+        "--all", "--providers", "hip2",
+    ]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["missing"] == 1
+    assert f"Config: {config.resolve()}" in output.err
+    assert f"Database: {database.resolve()}" in output.err
+    assert f"Reference database: {reference.resolve()}" in output.err
+    assert "hip2: applying local snapshot to 1 targets" in output.err
+    assert "hip2: missing" in output.err
+    assert "Update complete: 1 targets" in output.err
+    assert "unused.example" not in output.err
+
+
 def test_cli_update_routes_provider_chatter_to_stderr(
     tmp_path, capsys, monkeypatch,
 ):
+    monkeypatch.setenv("SDB_VIZIER_SERVERS", "first.example,second.example")
     database = tmp_path / "cli.sqlite"
     main(["--database", str(database), "init"])
     capsys.readouterr()
@@ -478,7 +565,7 @@ def test_cli_update_routes_provider_chatter_to_stderr(
         lambda *args, **kwargs: NoisyUpdateService(),
     )
     assert main([
-        "--database", str(database), "update", target["sdbid"],
+        "--progress", "--database", str(database), "update", target["sdbid"],
         "--providers", "2mass",
     ]) == 0
     captured = capsys.readouterr()
@@ -486,6 +573,8 @@ def test_cli_update_routes_provider_chatter_to_stderr(
     assert json.loads(captured.out)["refreshed"] == 1
     assert "third-party provider status" not in captured.out
     assert "third-party provider status" in captured.err
+    assert "VizieR mirror order: first.example → second.example" in captured.err
+    assert "IRSA TAP route:" in captured.err
 
 
 def test_cli_batch_validates_worker_settings(tmp_path, capsys):
@@ -506,6 +595,7 @@ def test_cli_photometry_override_history(tmp_path, capsys):
     main(["--database", str(database), "init"])
     capsys.readouterr()
     sessions = make_session_factory(database)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     CatalogAcquisitionService(sessions, {
         "allwise": FakeCatalog(
@@ -559,6 +649,7 @@ def test_cli_photometry_review_queue_lists_sample_targets(tmp_path, capsys):
     assert main(["--database", str(database), "init"]) == 0
     capsys.readouterr()
     sessions = make_session_factory(database)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     CatalogAcquisitionService(sessions, {
         "allwise": FakeCatalog([candidate(
@@ -602,6 +693,7 @@ def test_cli_photometry_review_html_writes_bundle(tmp_path, capsys):
     assert main(["--database", str(database), "init"]) == 0
     capsys.readouterr()
     sessions = make_session_factory(database)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     CatalogAcquisitionService(sessions, {
         "allwise": FakeCatalog([candidate(
@@ -640,6 +732,7 @@ def test_cli_reviews_and_overrides_ambiguous_catalog_match(tmp_path, capsys):
     main(["--database", str(database), "init"])
     capsys.readouterr()
     sessions = make_session_factory(database)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     adapter = AllWiseAdapter()
     rows = [

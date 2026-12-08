@@ -149,9 +149,20 @@ class SdbConfig:
             raise ValueError("assets.root must be a non-empty path string")
         return Path(value).expanduser()
 
+    def operator_actor(self, explicit: str | None = None) -> str | None:
+        """Resolve the asserted CLI username without changing the environment."""
+        actor = str(explicit or "").strip() or os.environ.get("SDB_ACTOR", "").strip()
+        if actor:
+            return actor
+        value = self.section("operator").get("actor")
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("operator.actor must be a non-empty username")
+        return value.strip()
+
     def apply_environment_defaults(self) -> None:
         mirrors = self.section("mirrors")
-        operator = self.section("operator")
         vizier = mirrors.get("vizier")
         if isinstance(vizier, list):
             if not vizier or not all(
@@ -172,7 +183,6 @@ class SdbConfig:
         environment = {
             "SDB_SIMBAD_SERVER": mirrors.get("simbad"),
             "SDB_VIZIER_SERVER": vizier,
-            "SDB_ACTOR": operator.get("actor"),
         }
         for name, value in environment.items():
             if value is None:

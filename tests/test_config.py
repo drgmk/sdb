@@ -42,7 +42,8 @@ def test_config_layers_reference_defaults_and_mirrors(tmp_path, monkeypatch):
         assert value.sources == (config,)
         assert os.environ["SDB_SIMBAD_SERVER"] == "simbad.example"
         assert os.environ["SDB_VIZIER_SERVER"] == "vizier.example"
-        assert os.environ["SDB_ACTOR"] == "configured reviewer"
+        assert value.operator_actor() == "configured reviewer"
+        assert "SDB_ACTOR" not in os.environ
     finally:
         for name in (
             "SDB_SIMBAD_SERVER", "SDB_VIZIER_SERVER", "SDB_VIZIER_SERVERS",

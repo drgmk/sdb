@@ -320,25 +320,35 @@ class SampleService:
     def members(self, name: str) -> list[Target]:
         with self.sessions() as session:
             sample = self._sample(session, name)
-            latest = (
-                select(
-                    SampleMembershipAction.target_id,
-                    func.max(SampleMembershipAction.id).label("action_id"),
-                )
-                .where(SampleMembershipAction.sample_id == sample.id)
-                .group_by(SampleMembershipAction.target_id)
-                .subquery()
-            )
             return list(session.scalars(
                 select(Target)
-                .join(latest, latest.c.target_id == Target.id)
-                .join(
-                    SampleMembershipAction,
-                    SampleMembershipAction.id == latest.c.action_id,
-                )
-                .where(SampleMembershipAction.action == "add")
+                .where(Target.id.in_(self._member_ids_query(sample.id)))
                 .order_by(Target.sdbid)
             ))
+
+    def names(self) -> list[str]:
+        with self.sessions() as session:
+            return list(session.scalars(select(Sample.name).order_by(Sample.name)))
+
+    def member_ids(self, name: str) -> set[int]:
+        with self.sessions() as session:
+            sample = self._sample(session, name)
+            return set(session.scalars(self._member_ids_query(sample.id)))
+
+    @staticmethod
+    def _member_ids_query(sample_id: int):
+        latest = (
+            select(func.max(SampleMembershipAction.id))
+            .where(SampleMembershipAction.sample_id == sample_id)
+            .group_by(SampleMembershipAction.target_id)
+        )
+        return (
+            select(SampleMembershipAction.target_id)
+            .where(
+                SampleMembershipAction.id.in_(latest),
+                SampleMembershipAction.action == "add",
+            )
+        )
 
     def import_members(
         self, name: str, path: str | Path, *,

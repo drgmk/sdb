@@ -45,8 +45,8 @@ def register_review_parsers(commands, add_parser) -> None:
     review.add_argument(
         "--actor",
         help=(
-            "initial review UI actor; defaults to SDB_ACTOR and is remembered "
-            "by the browser after use"
+            "initial actor for local review without login; defaults to "
+            "SDB_ACTOR, then operator.actor. With login, uses the authenticated username"
         ),
     )
     review.add_argument(
@@ -198,7 +198,10 @@ def _run_review_server(context: CliContext) -> int:
             sessions,
             sample=args.sample,
             all_targets=args.review_all,
-            default_actor=args.actor,
+            default_actor=(
+                None if args.auth_user_header
+                else context.config.operator_actor(args.actor)
+            ),
             host=args.host,
             port=args.port,
             open_browser=args.open,
@@ -227,6 +230,7 @@ def _run_review_server(context: CliContext) -> int:
                 )
             ),
             export_root=export_root,
+            service_health_config=None if args.offline else context.config,
         )
     except (RuntimeError, ValueError) as error:
         print(str(error), file=sys.stderr)

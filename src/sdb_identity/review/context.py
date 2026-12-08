@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..service import IdentityService
 from .auth import ReviewAuthorizer
 from .dashboard_cache import ReviewDashboardCache
+from .service_health import ReviewServiceHealth
 from .sky_cache import ReviewSkyCache
 
 
@@ -36,6 +37,7 @@ class ReviewWebContext:
     export_service: object | None = None
     export_root: Path | None = None
     export_queue: object | None = None
+    service_health: ReviewServiceHealth | None = None
 
     @property
     def proxy_auth_enabled(self) -> bool:

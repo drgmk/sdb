@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+from urllib.parse import urlsplit
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
@@ -15,7 +16,8 @@ from ..types import (
     CatalogQueryContext,
     MeasurementValue,
 )
-from ...providers import ProviderError
+from ...progress import remote_request
+from ...providers import ProviderBatchSizeError, ProviderError
 from .vizier import (
     BandDefinition,
     VizierConeAdapter,
@@ -112,12 +114,14 @@ class AllWiseAdapter(VizierConeAdapter):
         # workers, while this session bounds every HTTP request made by PyVO.
         client = IrsaClass()
         client._session = self._TimeoutSession(self.timeout_seconds)
-        return client.query_region(
-            coordinate,
-            catalog=self.irsa_catalog,
-            spatial="Cone",
-            radius=radius_arcsec * u.arcsec,
-        )
+        host = urlsplit(getattr(client, "tap_url", "")).hostname
+        with remote_request(f"IRSA TAP {host or ''}".strip()):
+            return client.query_region(
+                coordinate,
+                catalog=self.irsa_catalog,
+                spatial="Cone",
+                radius=radius_arcsec * u.arcsec,
+            )
 
     def acceptance_radius(self, context: CatalogQueryContext) -> float:
         if not context.astrometry.proper_motion_available:
@@ -160,6 +164,8 @@ class AllWiseAdapter(VizierConeAdapter):
         if self.selected_backend() == "vizier":
             try:
                 return self.query_many_vizier(contexts)
+            except ProviderBatchSizeError:
+                raise
             except ProviderError as vizier_error:
                 try:
                     return self.query_many_with(contexts, self._query_irsa)

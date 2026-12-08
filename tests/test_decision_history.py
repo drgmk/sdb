@@ -4,8 +4,8 @@ import json
 
 from sqlalchemy import select
 
+from sdb_identity.access import UserService
 from sdb_identity.cli import main
-from sdb_identity.database import make_session_factory
 from sdb_identity.decision_history import system_decision_history
 from sdb_identity.hierarchy.service import HierarchyService
 from sdb_identity.models.curated import CuratedAssociationAction
@@ -81,9 +81,12 @@ def test_system_history_is_assembled_from_domain_actions(session_factory):
     assert [row["domain"] for row in target_rows] == ["sample_membership"]
 
 
-def test_history_cli_emits_normalized_json(db_path, capsys, monkeypatch):
+def test_history_cli_emits_normalized_json(
+    db_path, session_factory, capsys, monkeypatch,
+):
     monkeypatch.setenv("SDB_ACTOR", "reviewer")
-    target = IdentityService(make_session_factory(db_path)).add(
+    UserService(session_factory).add("reviewer")
+    target = IdentityService(session_factory).add(
         AddRequest(ra_deg=10, dec_deg=-20)
     )
     assert main([

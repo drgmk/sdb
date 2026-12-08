@@ -5,6 +5,7 @@ import json
 from astropy.table import Table
 from sqlalchemy import select
 
+from sdb_identity.access import UserService
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
 from sdb_identity.catalogs.types import CatalogCandidate, MeasurementValue
 from sdb_identity.catalogs.policy import catalog_band_wavelength_micron
@@ -300,6 +301,7 @@ def test_cli_records_lifecycle_and_measurement_assignments(tmp_path, capsys):
     database = tmp_path / "sdb.sqlite"
     init_database(database)
     sessions = make_session_factory(database)
+    UserService(sessions).add("reviewer")
     identity = IdentityService(sessions)
     origin = identity.add(AddRequest(ra_deg=10.0, dec_deg=-20.0))
     component = identity.add(AddRequest(ra_deg=10.01, dec_deg=-20.0))
@@ -1116,6 +1118,18 @@ def test_cli_prints_read_only_measurement_assignment_proposals(tmp_path, capsys)
     assert all_output["selection"]["kind"] == "all"
     assert all_output["selection"]["all"] is True
     assert all_output["targets_evaluated"] == 3
+
+    apply = [
+        "--database", str(database), "photometry", "apply-proposals", "--all",
+        "--apply", "--actor", "reviewer",
+    ]
+    assert main(apply) == 2
+    assert "is not registered in this database" in capsys.readouterr().err
+    assert list_measurement_target_assignments(sessions, component_a.sdbid) == []
+
+    UserService(sessions).add("reviewer")
+    assert main(apply) == 0
+    assert json.loads(capsys.readouterr().out)["mode"] == "apply"
 
 
 def test_proposal_compares_catalog_position_at_native_epoch(session_factory):

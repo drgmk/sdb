@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from itertools import chain
 from typing import Any
 
 import astropy.units as u
@@ -17,6 +18,7 @@ from .simbad_transport import (
     adql_literal as _literal,
     float_value as _float,
     identifier_key as _identifier_key,
+    query_simbad_batched,
     row_value as _value,
     text_value as _text,
 )
@@ -147,15 +149,14 @@ class AstroquerySimbadMetadata:
     def _query_core_identifiers_many(self, identifiers: tuple[str, ...]) -> dict[str, list[Any]]:
         if not identifiers:
             return {}
-        literals = ", ".join(_literal(identifier) for identifier in identifiers)
         query = f"""
             SELECT i.id AS input_id, {self.CORE_COLUMNS}
             FROM ident AS i
             JOIN basic AS b ON i.oidref=b.oid
             LEFT JOIN alltypes AS a ON a.oidref=b.oid
-            WHERE i.id IN ({literals})
+            WHERE i.id IN ({{keys}})
         """
-        rows = self._query_rows(query)
+        rows = self._query_batched_rows(identifiers, query, literal=_literal)
         normalized = {_identifier_key(identifier): identifier for identifier in identifiers}
         result = {identifier: [] for identifier in identifiers}
         for row in rows:
@@ -278,11 +279,9 @@ class AstroquerySimbadMetadata:
         }))
         if not oids:
             return {}
-        oid_literals = ",".join(str(oid) for oid in oids)
-
         identifiers_by_oid = {oid: [] for oid in oids}
-        for row in self._query_rows(
-            f"SELECT oidref AS input_oid, id FROM ident WHERE oidref IN ({oid_literals})"
+        for row in self._query_batched_rows(
+            oids, "SELECT oidref AS input_oid, id FROM ident WHERE oidref IN ({keys})",
         ):
             oid = _int(_value(row, "input_oid"))
             if oid in identifiers_by_oid:
@@ -297,14 +296,14 @@ class AstroquerySimbadMetadata:
         }))
         type_rows = []
         if codes:
-            literals = ",".join(_literal(code) for code in codes)
-            type_rows = self._query_rows(
+            type_rows = list(self._query_batched_rows(
+                codes,
                 "SELECT otype, label, description FROM otypedef "
-                f"WHERE otype IN ({literals})"
-            )
+                "WHERE otype IN ({keys})", literal=_literal,
+            ))
 
         relationships_by_oid = {oid: [] for oid in oids}
-        parents = self._query_rows(f"""
+        parents = self._query_batched_rows(oids, """
             SELECT h.child AS input_oid, 'parent' AS direction,
                    p.oid AS related_oid, p.main_id AS related_main_id,
                    p.ra AS related_ra, p.dec AS related_dec,
@@ -314,9 +313,9 @@ class AstroquerySimbadMetadata:
                    h.membership, h.link_bibcode
             FROM h_link AS h JOIN basic AS p ON p.oid=h.parent
             LEFT JOIN alltypes AS pa ON pa.oidref=p.oid
-            WHERE h.child IN ({oid_literals})
+            WHERE h.child IN ({keys})
         """)
-        children = self._query_rows(f"""
+        children = self._query_batched_rows(oids, """
             SELECT h.parent AS input_oid, 'child' AS direction,
                    c.oid AS related_oid, c.main_id AS related_main_id,
                    c.ra AS related_ra, c.dec AS related_dec,
@@ -326,9 +325,9 @@ class AstroquerySimbadMetadata:
                    h.membership, h.link_bibcode
             FROM h_link AS h JOIN basic AS c ON c.oid=h.child
             LEFT JOIN alltypes AS ca ON ca.oidref=c.oid
-            WHERE h.parent IN ({oid_literals})
+            WHERE h.parent IN ({keys})
         """)
-        for row in (*parents, *children):
+        for row in chain(parents, children):
             oid = _int(_value(row, "input_oid"))
             if oid in relationships_by_oid:
                 value = _json_row(row)
@@ -421,6 +420,13 @@ class AstroquerySimbadMetadata:
                 )
             )
         return tuple(values)
+
+    def _query_batched_rows(self, keys, template: str, *, literal=str):
+        return query_simbad_batched(
+            keys,
+            lambda chunk: template.format(keys=",".join(map(literal, chunk))),
+            self._query_rows,
+        )
 
     def _query_rows(self, query: str):
         table = self.transport.query(query, operation="metadata query")

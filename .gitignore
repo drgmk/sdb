@@ -3,9 +3,14 @@ sdb.xcodeproj
 *.plist
 
 # things we don't want to check in just yet
-docs/
+docs/_build/
 scripts/
 plan.md
+refactor-implementation-plan.md
+refactor-review.md
+spectra-plan.md
+todo.md
+hierarchy-consolidation-plan.md
 
 # Python bytecode, test caches, and build products
 __pycache__/

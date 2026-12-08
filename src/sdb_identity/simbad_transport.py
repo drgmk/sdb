@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from itertools import batched
+
 from astroquery.simbad import Simbad
 from requests.adapters import HTTPAdapter
 
 from .astroquery_config import configured_simbad_client
-from .providers import ProviderError
+from .progress import remote_request
+from .providers import ProviderBatchSizeError, ProviderError
 
 
 def row_value(row, *names: str):
@@ -75,14 +78,53 @@ class SimbadTapTransport:
         timeout_seconds: float = 30.0,
         *,
         client=None,
+        server: str | None = None,
     ):
-        self.client = configured_simbad_client(client or Simbad())
+        self.client = configured_simbad_client(client or Simbad(), server=server)
         set_http_timeout(self.client, timeout_seconds)
 
     def query(self, adql: str, *, operation: str):
         try:
-            return self.client.query_tap(adql)
+            # Astroquery's query_tap returns only a table (and caches it).
+            # Keep the TAP status so a partial response cannot masquerade as
+            # a complete table, even if PyVO's warning is filtered out.
+            server = getattr(self.client, "server", "")
+            with remote_request(f"SIMBAD TAP {server}".strip()):
+                result = self.client.tap.run_sync(adql, maxrec=10_000)
+                if result.status[0].casefold() == "overflow":
+                    raise SimbadQueryOverflow(operation)
+                return result.to_table()
+        except SimbadQueryOverflow:
+            raise
         except Exception as error:
             raise ProviderError(
                 f"SIMBAD {operation} failed: {error}", transient=True,
             ) from error
+
+
+class SimbadQueryOverflow(ProviderBatchSizeError):
+    """SIMBAD returned an incomplete TAP result."""
+
+    def __init__(self, operation: str):
+        super().__init__(
+            f"SIMBAD {operation} returned a partial result (TAP OVERFLOW)"
+        )
+
+
+def query_simbad_batched(keys, query_for, execute, *, chunk_size: int = 200):
+    """Yield only complete TAP results; bisect requests reporting overflow."""
+    def query_chunk(chunk):
+        try:
+            rows = execute(query_for(chunk))
+        except SimbadQueryOverflow:
+            if len(chunk) == 1:
+                raise
+            mid = len(chunk) // 2
+            yield from query_chunk(chunk[:mid])
+            yield from query_chunk(chunk[mid:])
+        else:
+            if rows is not None:
+                yield from rows
+
+    for chunk in batched(keys, chunk_size):
+        yield from query_chunk(chunk)

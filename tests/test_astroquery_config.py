@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from astroquery.vizier import Vizier
+import pytest
+from requests import HTTPError, Response
 
 from sdb_identity.catalogs.adapters.gaia import GaiaDr3Adapter
 from sdb_identity.astroquery_config import (
@@ -17,6 +19,7 @@ from sdb_identity.external_services import (
     vizier_catalog_url,
     vizier_row_url,
 )
+from sdb_identity.providers import ProviderBatchSizeError
 
 
 class FakeSimbadClient:
@@ -80,6 +83,21 @@ def test_vizier_ordered_mirror_failover_and_health_circuit(monkeypatch):
     attempts.clear()
     assert query_vizier_mirrors(client_factory, operation) == "ok"
     assert attempts == ["second.example"]
+
+
+def test_vizier_payload_limit_leaves_mirror_available_for_smaller_request(monkeypatch):
+    host = "payload-limit.example"
+    monkeypatch.setenv(VIZIER_SERVERS_ENV, host)
+    response = Response()
+    response.status_code = 413
+
+    def oversized(server):
+        assert server == host
+        raise HTTPError("payload exceeds limit", response=response)
+
+    with pytest.raises(ProviderBatchSizeError, match="payload exceeds limit"):
+        query_vizier_mirrors(str, oversized)
+    assert query_vizier_mirrors(str, lambda server: server) == host
 
 
 def test_browser_links_follow_configured_mirror_urls(monkeypatch):

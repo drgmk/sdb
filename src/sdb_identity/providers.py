@@ -61,6 +61,13 @@ class ProviderError(RuntimeError):
         self.transient = transient
 
 
+class ProviderBatchSizeError(ProviderError):
+    """The service rejected a request that may work in smaller pieces."""
+
+    def __init__(self, message: str):
+        super().__init__(message, transient=True)
+
+
 class SimbadProvider(Protocol):
     name: str
 

@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..config import SdbConfig
 from ..service import IdentityService
 from .auth import ReviewAuthorizer, normalize_base_path
 
@@ -33,6 +34,7 @@ def create_review_app(
     csrf_token: str | None = None,
     export_service: object | None = None,
     export_root: str | Path | None = None,
+    service_health_config: SdbConfig | None = None,
 ):
     try:
         from fastapi import FastAPI
@@ -44,10 +46,12 @@ def create_review_app(
     from .routes.decisions import register_decision_routes
     from .routes.imports import register_import_routes
     from .routes.pages import register_page_routes
+    from .routes.service_health import register_service_health_routes
     from .context import ReviewWebContext
     from .dashboard_cache import ReviewDashboardCache
     from .sky_cache import ReviewSkyCache
     from .export_jobs import ReviewExportQueue
+    from .service_health import ReviewServiceHealth
 
     if bool(auth_user_header) != bool(auth_session_secret):
         raise ValueError(
@@ -110,9 +114,15 @@ def create_review_app(
         export_service=export_service,
         export_root=export_root_path,
         export_queue=export_queue,
+        service_health=(
+            None if service_health_config is None
+            else ReviewServiceHealth(service_health_config)
+        ),
     )
     if export_queue is not None:
         app.router.add_event_handler("shutdown", export_queue.close)
+    if context.dashboard_cache is not None:
+        app.router.add_event_handler("shutdown", context.dashboard_cache.close)
 
     if authorizer is not None:
         from fastapi.responses import JSONResponse, RedirectResponse
@@ -149,6 +159,7 @@ def create_review_app(
                 )
             return await call_next(request)
     register_page_routes(app, context)
+    register_service_health_routes(app, context)
     register_decision_routes(app, context)
     register_import_routes(app, context)
     return app
@@ -176,6 +187,7 @@ def serve_review_ui(
     auth_login_url: str = "/auth/login",
     export_service: object | None = None,
     export_root: str | Path | None = None,
+    service_health_config: SdbConfig | None = None,
 ) -> None:
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("the review UI currently binds to localhost only")
@@ -205,6 +217,7 @@ def serve_review_ui(
         auth_login_url=auth_login_url,
         export_service=export_service,
         export_root=export_root,
+        service_health_config=service_health_config,
     )
     url = f"http://{host}:{port}{normalize_base_path(base_path)}/"
     if open_browser:

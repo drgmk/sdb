@@ -163,3 +163,47 @@ def test_query_many_groups_identifier_rows_and_uses_position_fallback():
     assert sum("FROM ident WHERE oidref IN" in query for query in calls) == 1
     assert sum("WHERE h.child IN" in query for query in calls) == 1
     assert sum("WHERE h.parent IN" in query for query in calls) == 1
+
+
+def test_metadata_splits_overflow_in_names_aliases_and_relationships():
+    from sdb_identity.simbad_transport import SimbadQueryOverflow
+
+    provider = object.__new__(AstroquerySimbadMetadata)
+    overflowing = []
+
+    def query_rows(query):
+        if "FROM otypedef" in query:
+            return []
+        inputs = query.rsplit(" IN (", 1)[1].split(")", 1)[0].split(",")
+        operation = query.split("WHERE", 1)[1].split(" IN ", 1)[0].strip()
+        if len(inputs) > 1:
+            overflowing.append(operation)
+            raise SimbadQueryOverflow("metadata query")
+        oid = int(inputs[0].strip("'").removeprefix("HD "))
+        if operation == "i.id":
+            return [{
+                "input_id": f"HD {oid}", "oid": oid, "main_id": f"HD {oid}",
+                "ra": 10.0, "dec": -20.0, "otype": "Star",
+            }]
+        if operation == "oidref":
+            return [{"input_oid": oid, "id": f"HIP {oid}"}]
+        return [{
+            "input_oid": oid, "direction": "parent" if operation == "h.child" else "child",
+            "related_oid": 100 + oid, "related_main_id": f"Related {oid}",
+        }]
+
+    provider._query_rows = query_rows
+    contexts = tuple(
+        MetadataQueryContext(
+            target_id=oid, sdbid=f"sdbid-{oid}", identifiers=(f"HD {oid}",),
+            astrometry=Astrometry(10.0, -20.0),
+        )
+        for oid in (1, 2)
+    )
+    results = provider.query_many(contexts)
+    assert overflowing == ["i.id", "oidref", "h.child", "h.parent"]
+    for oid in (1, 2):
+        value = results[oid].candidates[0]
+        assert results[oid].status == "match"
+        assert value.identifiers == (f"HIP {oid}",)
+        assert [relation.direction for relation in value.relationships] == ["parent", "child"]

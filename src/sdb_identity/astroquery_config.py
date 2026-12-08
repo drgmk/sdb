@@ -6,6 +6,8 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from .progress import remote_request
+from .providers import ProviderBatchSizeError
 
 SIMBAD_SERVER_ENV = "SDB_SIMBAD_SERVER"
 VIZIER_SERVER_ENV = "SDB_VIZIER_SERVER"
@@ -22,10 +24,12 @@ _vizier_health_lock = Lock()
 _vizier_failed_until: dict[str, float] = {}
 
 
-def configured_simbad_client(client: Any):
+def configured_simbad_client(client: Any, *, server: str | None = None):
     """Apply SDB astroquery SIMBAD environment settings to a client instance."""
 
-    server = _server_hostname(os.environ.get(SIMBAD_SERVER_ENV))
+    server = _server_hostname(
+        server if server is not None else os.environ.get(SIMBAD_SERVER_ENV)
+    )
     if server:
         if hasattr(client, "server"):
             try:
@@ -129,8 +133,14 @@ def query_vizier_mirrors(client_factory, operation):
     failures = []
     for server in available:
         try:
-            result = operation(client_factory(server))
+            with remote_request(f"VizieR {server}"):
+                result = operation(client_factory(server))
         except Exception as error:
+            response = getattr(error, "response", None)
+            if getattr(response, "status_code", None) in {413, 414}:
+                raise ProviderBatchSizeError(f"{server}: {error}") from error
+            if isinstance(error, ProviderBatchSizeError):
+                raise
             with _vizier_health_lock:
                 _vizier_failed_until[server] = (
                     time.monotonic() + VIZIER_FAILURE_COOLDOWN_SECONDS

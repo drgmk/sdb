@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
@@ -20,12 +22,13 @@ from .catalogs.registry import (
 )
 from .reference.store import ReferenceStore
 from .targets import resolve_target
-from .vocabulary import PROVIDER_FAILURE_STATUSES
+from .vocabulary import PROVIDER_FAILURE_STATUSES, ProviderRunStatus
 
 
 REMOTE_CATALOGS = REMOTE_CATALOG_PROVIDERS
 SNAPSHOT_CATALOGS = SNAPSHOT_CATALOG_PROVIDERS
 DEFAULT_PROVIDERS = ("simbad", *REMOTE_CATALOGS, *SNAPSHOT_CATALOGS)
+_FAILED_CHUNKS_BEFORE_DEFER = 2
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,12 @@ class UpdateService:
             total=len(selected),
             unit="provider",
         ):
-            items.append(self._update_one(target_id, sdbid, provider, force=force))
+            with self.reporter.activity(f"{provider}: updating {sdbid}"):
+                result = self._update_one(target_id, sdbid, provider, force=force)
+            self.reporter.step(
+                f"{provider}: {result.status}" + (f" · {result.detail}" if result.detail else "")
+            )
+            items.append(result)
         return self._summary(1, items)
 
     def update_all(
@@ -117,7 +125,9 @@ class UpdateService:
             targets = [(target.id, target.sdbid) for target in session.scalars(
                 select(Target).order_by(Target.id)
             )]
-        current = self._current_remote_provider_targets(targets, selected)
+        self.reporter.step(f"Selected {len(targets):,} targets")
+        with self.reporter.activity("Reading current provider results", announce=False):
+            current = self._current_remote_provider_targets(targets, selected)
         items: list[UpdateItem] = []
 
         if "simbad" in selected:
@@ -142,29 +152,14 @@ class UpdateService:
             total=len(snapshot_providers),
             unit="provider",
         ):
-            snapshot = self.reference_store.current_snapshot(provider)
-            if snapshot is None:
-                items.append(UpdateItem(
-                    None, None, provider, "missing", "missing",
-                    f"run 'sdb reference fetch {provider}'",
-                ))
-                continue
-            try:
-                result = ReferenceApplicationService(
-                    self.sessions, self.reference_store
-                ).apply(provider, force=force)
-                items.append(UpdateItem(
-                    None,
-                    None,
-                    provider,
-                    "skipped" if result.unchanged else "refreshed",
-                    "unchanged" if result.unchanged else "completed",
-                    f"targets={result.targets}; refreshed={result.refreshed}",
-                ))
-            except Exception as error:
-                items.append(UpdateItem(
-                    None, None, provider, "failed", "failed", str(error)
-                ))
+            with self.reporter.activity(
+                f"{provider}: applying local snapshot to {len(targets):,} targets"
+            ):
+                item = self._update_snapshot_all(provider, force=force)
+            items.append(item)
+            self.reporter.step(
+                f"{provider}: {item.status}" + (f" · {item.detail}" if item.detail else "")
+            )
 
         remote = [provider for provider in selected if provider in REMOTE_CATALOGS]
         bulk_providers = []
@@ -208,7 +203,9 @@ class UpdateService:
                     raise KeyError(f"target not found: {reference}")
                 targets.append((target.id, target.sdbid))
         targets = list(dict.fromkeys(targets))
-        current = self._current_remote_provider_targets(targets, selected)
+        self.reporter.step(f"Selected {len(targets):,} targets")
+        with self.reporter.activity("Reading current provider results", announce=False):
+            current = self._current_remote_provider_targets(targets, selected)
         items = []
         if "simbad" in selected:
             if self._metadata_supports_many():
@@ -232,9 +229,16 @@ class UpdateService:
             total=len(snapshot_providers),
             unit="provider",
         ):
-            items.extend(self._update_snapshot_many(
-                targets, provider, force=force,
-            ))
+            with self.reporter.activity(
+                f"{provider}: applying local snapshot to {len(targets):,} targets"
+            ):
+                refreshed = self._update_snapshot_many(targets, provider, force=force)
+            items.extend(refreshed)
+            self._report_provider_summary(provider, refreshed)
+            for item in refreshed:
+                if item.action in {"missing", "failed"} and item.detail:
+                    self.reporter.step(f"{provider}: {item.detail}")
+                    break
 
         bulk_providers = []
         ordinary_providers = []
@@ -261,6 +265,26 @@ class UpdateService:
             targets, ordinary_providers, force=force, current=current,
         ))
         return self._summary(len(targets), items)
+
+    def _update_snapshot_all(self, provider, *, force):
+        snapshot = self.reference_store.current_snapshot(provider)
+        if snapshot is None:
+            return UpdateItem(
+                None, None, provider, "missing", "missing",
+                f"run 'sdb reference fetch {provider}'",
+            )
+        try:
+            result = ReferenceApplicationService(
+                self.sessions, self.reference_store
+            ).apply(provider, force=force)
+        except Exception as error:
+            return UpdateItem(None, None, provider, "failed", "failed", str(error))
+        return UpdateItem(
+            None, None, provider,
+            "skipped" if result.unchanged else "refreshed",
+            "unchanged" if result.unchanged else "completed",
+            f"{result.refreshed:,} of {result.targets:,} targets refreshed",
+        )
 
     def _update_snapshot_many(self, targets, provider, *, force):
         """Apply one local snapshot only to the requested target subset.
@@ -356,44 +380,16 @@ class UpdateService:
             else:
                 pending.append((target_id, sdbid))
         if not pending:
+            self._report_provider_summary(provider, items)
             return items
-        chunks = [
-            pending[offset:offset + self.bulk_chunk_size]
-            for offset in range(0, len(pending), self.bulk_chunk_size)
-        ]
         service = self.catalog_factory()
-        sdbid_by_target = dict(pending)
-        for chunk in self.reporter.iter(
-            chunks,
-            desc=f"Refreshing {provider} chunks",
-            total=len(chunks),
-            unit="chunk",
-        ):
-            try:
-                refreshed = service.refresh_many(
-                    [target_id for target_id, _sdbid in chunk],
-                    provider,
-                    chunk_size=self.bulk_chunk_size,
-                )
-            except Exception as error:
-                items.extend(UpdateItem(
-                    target_id, sdbid, provider, "failed", "failed", str(error)
-                ) for target_id, sdbid in chunk)
-                continue
-            for result in refreshed:
-                action = (
-                    "failed"
-                    if result.status in PROVIDER_FAILURE_STATUSES
-                    else "refreshed"
-                )
-                items.append(UpdateItem(
-                    result.target_id,
-                    sdbid_by_target.get(result.target_id),
-                    provider,
-                    action,
-                    result.status,
-                    result.error,
-                ))
+        items.extend(self._refresh_remote_chunks(
+            pending, provider,
+            lambda target_ids: service.refresh_many(
+                target_ids, provider, chunk_size=self.bulk_chunk_size,
+            ),
+        ))
+        self._report_provider_summary(provider, items)
         return items
 
     def _update_metadata_many(
@@ -409,17 +405,51 @@ class UpdateService:
             else:
                 pending.append((target_id, sdbid))
         if not pending:
+            self._report_provider_summary(provider, items)
             return items
-        self.reporter.step(f"{provider}: bulk metadata refresh for {len(pending)} targets")
+        items.extend(self._refresh_remote_chunks(
+            pending, provider,
+            lambda target_ids: self.metadata_factory().refresh_many(target_ids),
+        ))
+        self._report_provider_summary(provider, items)
+        return items
+
+    def _report_provider_summary(self, provider: str, items: list[UpdateItem]) -> None:
+        counts = Counter(
+            "deferred" if item.status == "deferred" else item.action for item in items
+        )
+        labels = (
+            ("refreshed", "refreshed"), ("skipped", "already current"),
+            ("missing", "missing"), ("failed", "failed"), ("deferred", "deferred"),
+        )
+        detail = " · ".join(
+            f"{counts[key]:,} {label}" for key, label in labels if counts[key]
+        )
+        if detail:
+            self.reporter.step(f"{provider}: {detail}")
+
+    def _refresh_remote_chunks(self, pending, provider, refresh):
+        items = []
+        chunks = [
+            pending[offset:offset + self.bulk_chunk_size]
+            for offset in range(0, len(pending), self.bulk_chunk_size)
+        ]
         sdbid_by_target = dict(pending)
-        for offset in range(0, len(pending), self.bulk_chunk_size):
-            chunk = pending[offset:offset + self.bulk_chunk_size]
-            service = self.metadata_factory()
+        consecutive_failures = 0
+        self.reporter.step(
+            f"{provider}: {len(pending):,} targets to refresh in {len(chunks):,} batches"
+        )
+        for index, chunk in enumerate(self.reporter.iter(
+            chunks, desc=f"Refreshing {provider} chunks", total=len(chunks), unit="chunk",
+        )):
+            label = f"{provider}: batch {index + 1:,}/{len(chunks):,} ({len(chunk):,} targets)"
             try:
-                refreshed = service.refresh_many(
-                    [target_id for target_id, _sdbid in chunk]
-                )
+                with self.reporter.activity(
+                    label, announce=False, current=index, total=len(chunks), unit="chunk",
+                ):
+                    refreshed = refresh([target_id for target_id, _sdbid in chunk])
             except Exception as error:
+                self.reporter.step(f"{label} failed: {error}")
                 items.extend(UpdateItem(
                     target_id, sdbid, provider, "failed", "failed", str(error)
                 ) for target_id, sdbid in chunk)
@@ -438,6 +468,36 @@ class UpdateService:
                     result.status,
                     result.error,
                 ))
+            failed = [result for result in refreshed if result.status in PROVIDER_FAILURE_STATUSES]
+            if failed:
+                error = next((result.error for result in failed if result.error), None)
+                self.reporter.step(
+                    f"{label}: {len(failed):,} failed" + (f" · {error}" if error else "")
+                )
+            if len(refreshed) == len(chunk) and all(
+                result.status == ProviderRunStatus.TRANSIENT_FAILURE
+                for result in refreshed
+            ):
+                consecutive_failures += 1
+            else:
+                consecutive_failures = 0
+            if consecutive_failures >= _FAILED_CHUNKS_BEFORE_DEFER and index + 1 < len(chunks):
+                remaining = pending[(index + 1) * self.bulk_chunk_size:]
+                last_error = next(
+                    (result.error for result in refreshed if result.error), None,
+                )
+                detail = (
+                    f"{provider}: deferred {len(remaining)} targets after "
+                    f"{consecutive_failures} consecutive batches failed; retry "
+                    f"this provider after it recovers"
+                )
+                if last_error:
+                    detail += f". Last error: {last_error}"
+                self.reporter.step(detail)
+                items.extend(UpdateItem(
+                    target_id, sdbid, provider, "failed", "deferred", detail,
+                ) for target_id, sdbid in remaining)
+                break
         return items
 
     def _ordinary_update_jobs(
@@ -477,13 +537,19 @@ class UpdateService:
             targets, providers, force=force, current=current,
         )
         items = list(skipped)
-        with ThreadPoolExecutor(max_workers=self.workers) as executor:
-            items.extend(self.reporter.iter(
-                executor.map(lambda job: self._update_one(*job, force=force), jobs),
-                desc="Refreshing providers",
-                total=len(jobs),
-                unit="run",
-            ))
+        if not jobs:
+            return items
+        with self.reporter.activity(
+            f"Refreshing {', '.join(providers)} ({len(jobs):,} provider runs)"
+        ):
+            scope = copy_context()
+            with ThreadPoolExecutor(max_workers=self.workers) as executor:
+                items.extend(self.reporter.iter(
+                    executor.map(
+                        lambda job: scope.copy().run(self._update_one, *job, force=force), jobs,
+                    ),
+                    desc="Refreshing providers", total=len(jobs), unit="run",
+                ))
         return items
 
     def _current_remote_provider_targets(

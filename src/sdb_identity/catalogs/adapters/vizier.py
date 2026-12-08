@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import math
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from contextvars import copy_context
+from itertools import islice
 from typing import Any
 
 import astropy.units as u
@@ -32,6 +34,38 @@ from ...serialization import (  # noqa: F401
     row_text,
     row_value,
 )
+
+
+def query_by_target(contexts, query, *, workers: int, label: str):
+    """Keep just one window of individual queries in flight."""
+    if not contexts:
+        return {}
+    remaining = iter(contexts)
+    result = {}
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
+        in_flight = {}
+
+        def submit(count):
+            for context in islice(remaining, count):
+                future = executor.submit(copy_context().run, query, context)
+                in_flight[future] = context
+
+        submit(max(1, workers))
+        while in_flight:
+            completed, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            for future in completed:
+                context = in_flight.pop(future)
+                try:
+                    result[context.target_id] = future.result()
+                except ProviderError:
+                    raise
+                except Exception as error:
+                    raise ProviderError(
+                        f"{label} query_many failed for {context.sdbid}: {error}",
+                        transient=True,
+                    ) from error
+            submit(len(completed))
+    return result
 
 
 @dataclass(frozen=True)
@@ -139,27 +173,10 @@ class VizierConeAdapter(ABC):
     def query_many(
         self, contexts: tuple[CatalogQueryContext, ...]
     ) -> dict[int, list[CatalogCandidate]]:
-        result = {context.target_id: [] for context in contexts}
-        if not contexts:
-            return result
-        max_workers = max(1, min(self.query_many_workers, len(contexts)))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {
-                executor.submit(self.query, context): context
-                for context in contexts
-            }
-            for future in as_completed(futures):
-                context = futures[future]
-                try:
-                    result[context.target_id] = future.result()
-                except ProviderError:
-                    raise
-                except Exception as error:
-                    raise ProviderError(
-                        f"{self.display_name} VizieR query_many failed for {context.sdbid}: {error}",
-                        transient=True,
-                    ) from error
-        return result
+        return query_by_target(
+            contexts, self.query, workers=self.query_many_workers,
+            label=f"{self.display_name} VizieR",
+        )
 
     def query_many_vizier(
         self, contexts: tuple[CatalogQueryContext, ...]
@@ -222,28 +239,9 @@ class VizierConeAdapter(ABC):
     ) -> dict[int, list[CatalogCandidate]]:
         """Run an arbitrary single-target transport with the usual bound."""
 
-        result = {context.target_id: [] for context in contexts}
-        if not contexts:
-            return result
-        max_workers = max(1, min(self.query_many_workers, len(contexts)))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {
-                executor.submit(query, context): context
-                for context in contexts
-            }
-            for future in as_completed(futures):
-                context = futures[future]
-                try:
-                    result[context.target_id] = future.result()
-                except ProviderError:
-                    raise
-                except Exception as error:
-                    raise ProviderError(
-                        f"{self.display_name} query_many failed for "
-                        f"{context.sdbid}: {error}",
-                        transient=True,
-                    ) from error
-        return result
+        return query_by_target(
+            contexts, query, workers=self.query_many_workers, label=self.display_name,
+        )
 
     @staticmethod
     def normalize_source_id(value: str) -> str:

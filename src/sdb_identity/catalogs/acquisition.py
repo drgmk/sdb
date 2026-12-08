@@ -28,7 +28,7 @@ from ..models.catalogs import (
     CatalogRun,
     RawCatalogRow,
 )
-from ..providers import Astrometry, ProviderError
+from ..providers import Astrometry, ProviderBatchSizeError, ProviderError
 from ..target_astrometry import (
     best_target_astrometry,
     best_target_astrometry_map,
@@ -295,15 +295,16 @@ class CatalogAcquisitionService:
             try:
                 candidates_by_target = adapter.query_many(chunk)
             except ProviderError as error:
+                if not isinstance(error, ProviderBatchSizeError):
+                    results.extend(self._record_failed_batch(chunk, request_id, error))
+                    return
                 with self.sessions.begin() as session:
                     request = session.get(CatalogBatchRequest, request_id)
                     request.status = "fallback"
                     request.error = str(error)
                     request.completed_at = datetime.now(timezone.utc)
-                # A timeout for a large multi-cone request should not turn a
-                # scale run into hundreds of serial network calls.  Retry as
-                # smaller bulk requests, reaching the individual adapter only
-                # when a one-target bulk request itself fails.
+                # Split only when the server reported an oversized request,
+                # not when every endpoint is failing or the response is invalid.
                 if len(chunk) > 1:
                     middle = len(chunk) // 2
                     refresh_chunk(chunk[:middle])
@@ -336,6 +337,43 @@ class CatalogAcquisitionService:
         for offset in range(0, len(contexts), chunk_size):
             refresh_chunk(contexts[offset:offset + chunk_size])
         return tuple(results)
+
+    def _record_failed_batch(self, contexts, request_id: int, error: ProviderError):
+        status = (
+            ProviderRunStatus.TRANSIENT_FAILURE
+            if error.transient else ProviderRunStatus.PERMANENT_FAILURE
+        )
+        completed_at = datetime.now(timezone.utc)
+        with self.sessions.begin() as session:
+            request = session.get(CatalogBatchRequest, request_id)
+            request.status = "failed"
+            request.error = str(error)
+            request.completed_at = completed_at
+            runs = [
+                CatalogRun(
+                    target_id=context.target_id,
+                    batch_request_id=request_id,
+                    provider=request.provider,
+                    release=request.release,
+                    status=status,
+                    is_current=False,
+                    query_ra_deg=context.astrometry.ra_deg,
+                    query_dec_deg=context.astrometry.dec_deg,
+                    query_epoch=context.astrometry.epoch,
+                    created_at=request.started_at,
+                    completed_at=completed_at,
+                    error=request.error,
+                )
+                for context in contexts
+            ]
+            session.add_all(runs)
+            session.flush()
+            return tuple(
+                CatalogRefreshResult(
+                    run.id, run.target_id, run.provider, status, 0, 0, error=run.error,
+                )
+                for run in runs
+            )
 
     def _contexts(self, references, adapter) -> tuple[CatalogQueryContext, ...]:
         """Build query contexts in bulk when refresh_many receives target IDs."""

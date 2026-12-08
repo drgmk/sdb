@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from threading import Event
+from time import monotonic, sleep
+
 from sqlalchemy import select
 
 from sdb_identity.catalogs.acquisition import CatalogAcquisitionService
@@ -8,10 +11,11 @@ from sdb_identity.hierarchy.service import HierarchyService
 from sdb_identity.models.catalogs import RawCatalogRow
 from sdb_identity.models.identity import ExternalIdentifier, Target
 from sdb_identity.photometry.assignments import assign_measurement_target
-from sdb_identity.review.dashboard import review_dashboard_report
+from sdb_identity.review.dashboard import _triage_actions, review_dashboard_report
 from sdb_identity.review.dashboard_cache import ReviewDashboardCache
 from sdb_identity.review.actions import review_catalog_target_association_decision
 from sdb_identity.review.sky_view import build_review_sky_view
+from sdb_identity.review.workspace import filtered_queue_rows
 from sdb_identity.samples.service import SampleService
 from sdb_identity.samples.readiness import ReadinessService
 from sdb_identity.identifiers import normalize_identifier
@@ -110,6 +114,12 @@ def test_dashboard_lists_clean_unassigned_mixed_and_no_photometry_targets(
     assert rows[mixed.sdbid]["classification"] == "mixed_band_ownership"
     assert rows[mixed.sdbid]["mixed_detection_count"] == 1
     assert rows[empty.sdbid]["classification"] == "no_current_photometry"
+    assert {row["sdbid"] for row in filtered_queue_rows(report, {})} == {
+        unassigned.sdbid, mixed.sdbid,
+    }
+    assert [row["sdbid"] for row in filtered_queue_rows(report, {"view": "coverage"})] == [
+        empty.sdbid,
+    ]
     assert report["summary"] == {
         "target_count": 4,
         "actionable_target_count": 3,
@@ -154,6 +164,17 @@ def test_dashboard_all_targets_is_not_limited_to_sample_members(session_factory)
     assert all_report["selection"]["all"] is True
 
 
+def _wait_for_queue(cache):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        snapshot = cache.snapshot()
+        if snapshot.state == "ready":
+            return snapshot.report
+        assert snapshot.state != "error"
+        sleep(0.01)
+    raise AssertionError("queue did not finish")
+
+
 def test_dashboard_cache_refreshes_one_changed_target(session_factory):
     target = IdentityService(session_factory).add(
         AddRequest(ra_deg=10.0, dec_deg=-20.0)
@@ -165,7 +186,8 @@ def test_dashboard_cache_refreshes_one_changed_target(session_factory):
         catalog_providers=None,
     )
 
-    before = cache.get()
+    assert cache.request_refresh().report is None
+    before = _wait_for_queue(cache)
     assert before["rows"][0]["classification"] == "no_current_photometry"
 
     measurements = _wise_measurements(
@@ -175,7 +197,7 @@ def test_dashboard_cache_refreshes_one_changed_target(session_factory):
         target_references=(target.sdbid,),
         detection_ids=(measurements[0].detection_id,),
     )
-    after = cache.get()
+    after = _wait_for_queue(cache)
 
     assert after is not before
     assert after["rows"][0]["classification"] == "assigned_clean"
@@ -193,14 +215,53 @@ def test_dashboard_cache_detects_external_target_dirty_event(session_factory):
         all_targets=True,
         catalog_providers=None,
     )
-    assert cache.get()["rows"][0]["classification"] == "no_current_photometry"
+    cache.request_refresh()
+    assert _wait_for_queue(cache)["rows"][0]["classification"] == "no_current_photometry"
 
     _wise_measurements(
         session_factory, target, source_id="external-cache-wise", ra=10.0,
     )
-    refreshed = cache.get(detect_external_changes=True)
+    cache.request_refresh()
+    refreshed = _wait_for_queue(cache)
 
     assert refreshed["rows"][0]["classification"] == "assigned_clean"
+
+
+def test_dashboard_cache_keeps_previous_snapshot_and_tracks_concurrent_writes(
+    session_factory, monkeypatch,
+):
+    target = IdentityService(session_factory).add(AddRequest(ra_deg=10, dec_deg=-20))
+    cache = ReviewDashboardCache(
+        session_factory, sample=None, all_targets=True, catalog_providers=None,
+    )
+    cache.request_refresh()
+    previous = _wait_for_queue(cache)
+    started, release = Event(), Event()
+    real_project = cache._project
+    selections = []
+
+    def delayed_project(selection):
+        selections.append(selection)
+        report = real_project(selection)
+        started.set()
+        assert release.wait(5)
+        return report
+
+    monkeypatch.setattr(cache, "_project", delayed_project)
+    cache.invalidate()
+    try:
+        assert started.wait(5)
+        assert cache.request_refresh().state == "refreshing"
+        assert cache.request_refresh().report is previous
+        assert len(selections) == 1
+        _wise_measurements(session_factory, target, source_id="during-rebuild")
+    finally:
+        release.set()
+
+    assert _wait_for_queue(cache)["rows"][0]["classification"] == "no_current_photometry"
+    assert cache.request_refresh().state == "refreshing"
+    assert _wait_for_queue(cache)["rows"][0]["classification"] == "assigned_clean"
+    assert len(selections) == 2
 
 
 def test_dashboard_prioritizes_possible_duplicate_target(session_factory):
@@ -267,6 +328,28 @@ def test_dashboard_makes_ambiguous_catalog_results_actionable(session_factory):
     }]
     assert row["providers"][0]["review_status"] == "ambiguous"
     assert report["summary"]["actionable_target_count"] == 1
+    assert filtered_queue_rows(report, {}) == []
+    assert filtered_queue_rows(report, {"view": "ambiguities"}) == [row]
+
+
+def test_triage_prioritizes_fit_affecting_ambiguity_even_with_coverage_gaps():
+    actions = _triage_actions(
+        {"target_id": 1, "state": "active"},
+        [{"assignment_state": "assigned", "included_band_count": 1, "excluded_band_count": 0}],
+        None,
+        [
+            {"provider": "allwise", "status": "ambiguous"},
+            {"provider": "2mass", "status": "ambiguous"},
+            {"provider": "tycho2", "status": "missing"},
+        ],
+        [],
+        [],
+        [{"provider": "allwise", "fit_enabled": True, "assignments": [{"target_id": 1}]}],
+    )
+
+    assert actions["decisions"][2] == "review ambiguous catalog associations: allwise"
+    assert actions["ambiguities"][2] == "review ambiguous catalog associations: 2mass"
+    assert actions["coverage"][2] == "complete or retry catalog coverage: tycho2"
 
 
 def test_dashboard_drops_ambiguity_after_source_association_is_accepted(

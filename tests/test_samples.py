@@ -398,7 +398,9 @@ def test_sample_import_is_atomic_when_a_target_is_missing(
 
 
 def test_sample_cli_create_add_and_list_members(db_path, capsys):
-    target = IdentityService(make_session_factory(db_path)).add(
+    sessions = make_session_factory(db_path)
+    UserService(sessions).add("grant")
+    target = IdentityService(sessions).add(
         AddRequest(ra_deg=10, dec_deg=-20)
     )
 
@@ -423,6 +425,7 @@ def test_sample_cli_delete_requires_confirmation_and_reports_counts(
     db_path, capsys,
 ):
     sessions = make_session_factory(db_path)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     samples = SampleService(sessions)
     samples.create("discard")
@@ -452,6 +455,7 @@ def test_sample_cli_delete_if_empty_reports_retained_and_deleted(
     db_path, capsys,
 ):
     sessions = make_session_factory(db_path)
+    UserService(sessions).add("grant")
     target = IdentityService(sessions).add(AddRequest(ra_deg=10, dec_deg=-20))
     samples = SampleService(sessions)
     samples.create("working")

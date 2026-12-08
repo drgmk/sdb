@@ -191,11 +191,35 @@ def test_completed_resume_is_idempotent(session_factory, tmp_path):
     service = BatchService(session_factory, **factories(session_factory))
     run = service.create(path)
     service.execute(run.run_id)
+    with session_factory() as session:
+        completed_at = session.scalars(select(ImportItem)).one().completed_at
+    assert service.retry(run.run_id) == 0
+    assert service.status(run.run_id).status == "completed"
     again = service.execute(run.run_id)
     assert again.status == "completed"
     with session_factory() as session:
         job = session.scalars(select(ImportJob)).one()
         assert job.attempts == 1
+        assert session.scalars(select(ImportItem)).one().completed_at == completed_at
+
+
+def test_retry_without_transient_failures_keeps_partial_run_finished(
+    session_factory, tmp_path,
+):
+    path = write_targets(tmp_path / "targets.csv", "name\nMissing\n")
+    service = BatchService(session_factory, **factories(session_factory))
+    run = service.create(path)
+    original = service.execute(run.run_id)
+    assert original.status == "partial"
+    assert original.job_counts == {"permanent_failure": 1}
+    with session_factory() as session:
+        completed_at = session.get(ImportRun, run.run_id).completed_at
+    assert completed_at is not None
+
+    assert service.retry(run.run_id) == 0
+    assert service.status(run.run_id) == original
+    with session_factory() as session:
+        assert session.get(ImportRun, run.run_id).completed_at == completed_at
 
 
 def test_provider_client_construction_network_error_is_retryable(session_factory, tmp_path):
